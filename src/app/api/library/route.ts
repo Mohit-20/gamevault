@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { mutateDb } from "@/lib/data/store";
 import { addGameSchema } from "@/lib/security/validation";
 import { slugify } from "@/lib/utils";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { Game, UserGame } from "@/types/gamevault";
 
 export async function POST(req: NextRequest) {
@@ -22,9 +23,159 @@ export async function POST(req: NextRequest) {
 
   const input = parsed.data;
   const now = new Date().toISOString();
+  const supabase = await createSupabaseServerClient();
 
+  // Production: persist the catalogue record and the user's platform record in Supabase.
+  // RLS scopes user_games to the authenticated user; no service-role key is used.
+  if (supabase) {
+    const { data: authData, error: authError } = await supabase.auth.getUser();
+    const user = authData.user;
+    if (authError || !user) {
+      return NextResponse.json({ error: "Please sign in to save games." }, { status: 401 });
+    }
+
+    const { data: profile, error: profileError } = await supabase
+      .from("profiles")
+      .select("id")
+      .eq("id", user.id)
+      .maybeSingle();
+    if (profileError || !profile) {
+      return NextResponse.json(
+        { error: "Your GameVault profile is not ready. Sign out and sign in again." },
+        { status: 409 }
+      );
+    }
+
+    const { data: platform, error: platformError } = await supabase
+      .from("platforms")
+      .select("id, slug")
+      .eq("slug", input.platformSlug)
+      .single();
+    if (platformError || !platform) {
+      return NextResponse.json(
+        { error: "Platform catalogue is missing. Run the Supabase seed.sql file." },
+        { status: 500 }
+      );
+    }
+
+    let gameQuery = supabase
+      .from("games")
+      .select("id, slug, title, summary, cover_url, hero_url, genres, developer, publisher, release_date, estimated_hours, platform_slugs, metadata_source")
+      .ilike("title", input.title)
+      .limit(1);
+    const { data: matchingGames, error: lookupError } = await gameQuery;
+    if (lookupError) {
+      return NextResponse.json({ error: "Could not look up the game catalogue." }, { status: 500 });
+    }
+
+    let master = matchingGames?.[0] ?? null;
+    if (!master) {
+      const baseSlug = slugify(input.title) || "game";
+      const { data: inserted, error: insertError } = await supabase
+        .from("games")
+        .insert({
+          slug: `${baseSlug}-${Math.random().toString(36).slice(2, 7)}`,
+          title: input.title,
+          summary: input.summary ?? null,
+          cover_url: input.coverUrl || "/covers/tidal-horizon.svg",
+          hero_url: input.heroUrl || input.coverUrl || "/covers/tidal-horizon.svg",
+          genres: input.genres.length > 0 ? input.genres : ["Action"],
+          developer: input.developer ?? null,
+          publisher: input.publisher ?? null,
+          release_date: input.releaseDate || null,
+          estimated_hours: input.estimatedHours ?? null,
+          platform_slugs: [input.platformSlug],
+          metadata_source: input.metadataSource,
+        })
+        .select("id, slug, title, summary, cover_url, hero_url, genres, developer, publisher, release_date, estimated_hours, platform_slugs, metadata_source")
+        .single();
+      if (insertError || !inserted) {
+        return NextResponse.json({ error: "Could not save the game catalogue record." }, { status: 500 });
+      }
+      master = inserted;
+    }
+
+    const { data: existing, error: existingError } = await supabase
+      .from("user_games")
+      .select("id")
+      .eq("user_id", user.id)
+      .eq("game_id", master.id)
+      .eq("platform_id", platform.id)
+      .maybeSingle();
+    if (existingError) {
+      return NextResponse.json({ error: "Could not check your library." }, { status: 500 });
+    }
+    if (existing) {
+      return NextResponse.json(
+        { error: "This game is already in your library for the selected platform." },
+        { status: 409 }
+      );
+    }
+
+    const { data: savedRecord, error: saveError } = await supabase
+      .from("user_games")
+      .insert({
+        user_id: user.id,
+        game_id: master.id,
+        platform_id: platform.id,
+        status: input.status,
+        manual_playtime_minutes: input.manualPlaytimeMinutes,
+        primary_source: "manual",
+        last_played_at: input.manualPlaytimeMinutes > 0 ? now : null,
+        completed_at: input.status === "completed" ? now : null,
+        priority: input.priority,
+        notes: input.notes ?? null,
+        play_count: input.manualPlaytimeMinutes > 0 ? 1 : 0,
+      })
+      .select("id, user_id, game_id, platform_id, status, synced_playtime_minutes, session_playtime_minutes, manual_playtime_minutes, imported_playtime_minutes, primary_source, last_played_at, completed_at, personal_rating, priority, notes, play_count, is_playtime_incomplete, created_at, updated_at")
+      .single();
+
+    if (saveError || !savedRecord) {
+      return NextResponse.json({ error: "Game metadata was saved, but the library record could not be saved." }, { status: 500 });
+    }
+
+    const game: Game = {
+      id: master.id,
+      slug: master.slug,
+      title: master.title,
+      summary: master.summary,
+      coverUrl: master.cover_url,
+      heroUrl: master.hero_url,
+      genres: master.genres ?? [],
+      developer: master.developer,
+      publisher: master.publisher,
+      releaseDate: master.release_date,
+      estimatedHours: master.estimated_hours,
+      platformSlugs: master.platform_slugs ?? [],
+      metadataSource: master.metadata_source,
+      igdbId: input.igdbId ?? null,
+    };
+    const userGame: UserGame = {
+      id: savedRecord.id,
+      userId: savedRecord.user_id,
+      gameId: savedRecord.game_id,
+      platformSlug: input.platformSlug,
+      status: savedRecord.status,
+      syncedPlaytimeMinutes: savedRecord.synced_playtime_minutes,
+      sessionPlaytimeMinutes: savedRecord.session_playtime_minutes,
+      manualPlaytimeMinutes: savedRecord.manual_playtime_minutes,
+      importedPlaytimeMinutes: savedRecord.imported_playtime_minutes,
+      primarySource: savedRecord.primary_source,
+      lastPlayedAt: savedRecord.last_played_at,
+      completedAt: savedRecord.completed_at,
+      personalRating: savedRecord.personal_rating,
+      priority: savedRecord.priority,
+      notes: savedRecord.notes,
+      playCount: savedRecord.play_count,
+      isPlaytimeIncomplete: savedRecord.is_playtime_incomplete,
+      createdAt: savedRecord.created_at,
+      updatedAt: savedRecord.updated_at,
+    };
+    return NextResponse.json({ duplicate: false, game, userGame }, { status: 201 });
+  }
+
+  // Local development mode remains file-backed.
   const result = mutateDb((db) => {
-    // Deduplicate master game by IGDB ID or normalized title
     let masterGame = db.games.find(
       (g) =>
         (input.igdbId && g.igdbId === input.igdbId) ||
@@ -56,12 +207,9 @@ export async function POST(req: NextRequest) {
     }
 
     const existingRecord = db.userGames.find(
-      (ug) =>
-        ug.gameId === masterGame!.id && ug.platformSlug === input.platformSlug
+      (ug) => ug.gameId === masterGame!.id && ug.platformSlug === input.platformSlug
     );
-    if (existingRecord) {
-      return { duplicate: true, game: masterGame, userGame: existingRecord };
-    }
+    if (existingRecord) return { duplicate: true, game: masterGame, userGame: existingRecord };
 
     const newRecord: UserGame = {
       id: `ug-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -90,14 +238,9 @@ export async function POST(req: NextRequest) {
 
   if (result.duplicate) {
     return NextResponse.json(
-      {
-        error: "This game is already in your library for the selected platform.",
-        game: result.game,
-        userGame: result.userGame,
-      },
+      { error: "This game is already in your library for the selected platform.", game: result.game, userGame: result.userGame },
       { status: 409 }
     );
   }
-
   return NextResponse.json(result, { status: 201 });
 }
