@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 import { readDb } from "@/lib/data/store";
 import {
@@ -12,9 +11,11 @@ import { isOpenXblConfigured } from "@/lib/integrations/xbox";
 import { getEnvMode } from "@/lib/utils";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type {
+  Achievement,
   Game,
   Platform,
   UserGame,
+  UserAchievement,
   ConnectedAccountSafe,
 } from "@/types/gamevault";
 
@@ -116,6 +117,46 @@ export async function GET() {
       );
     }
 
+    // Load achievements from Supabase instead of the local JSON store.
+    const gameIds = (gamesResult.data ?? []).map((game) => game.id);
+
+    const [achievementsResult, userAchievementsResult] =
+      await Promise.all([
+        gameIds.length > 0
+          ? supabase
+              .from("achievements")
+              .select(
+                "id, game_id, platform_slug, external_id, trophy_group_id, title, description, icon_url, trophy_tier, gamerscore, rarity_percent, is_hidden"
+              )
+              .in("game_id", gameIds)
+          : Promise.resolve({ data: [], error: null }),
+
+        supabase
+          .from("user_achievements")
+          .select(
+            "id, user_id, achievement_id, user_game_id, unlocked, unlocked_at, progress_percent, source"
+          )
+          .eq("user_id", user.id),
+      ]);
+
+    const achievementQueryError =
+      achievementsResult.error || userAchievementsResult.error;
+
+    if (achievementQueryError) {
+      console.error(
+        "Achievement workspace query failed:",
+        achievementQueryError
+      );
+
+      return NextResponse.json(
+        {
+          error:
+            "Could not load your achievements from Supabase.",
+        },
+        { status: 500 }
+      );
+    }
+
     const platformRows = platformsResult.data ?? [];
 
     const platformSlugById = new Map(
@@ -141,6 +182,36 @@ export async function GET() {
       lastSyncedAt: row.last_synced_at,
       lastError: row.last_error,
       metadata: row.metadata,
+    }));
+
+    const achievements: Achievement[] = (
+      achievementsResult.data ?? []
+    ).map((row) => ({
+      id: row.id,
+      gameId: row.game_id,
+      platformSlug: row.platform_slug as Achievement["platformSlug"],
+      externalId: row.external_id,
+      trophyGroupId: row.trophy_group_id,
+      title: row.title,
+      description: row.description,
+      iconUrl: row.icon_url,
+      trophyTier: row.trophy_tier,
+      gamerscore: row.gamerscore,
+      rarityPercent: row.rarity_percent,
+      isHidden: row.is_hidden,
+    }));
+
+    const userAchievements: UserAchievement[] = (
+      userAchievementsResult.data ?? []
+    ).map((row) => ({
+      id: row.id,
+      userId: row.user_id,
+      achievementId: row.achievement_id,
+      userGameId: row.user_game_id,
+      unlocked: row.unlocked,
+      unlockedAt: row.unlocked_at,
+      progressPercent: row.progress_percent,
+      source: row.source,
     }));
 
     const db = {
@@ -247,6 +318,10 @@ export async function GET() {
           ];
         }
       ),
+
+      // Achievements now come directly from Supabase.
+      achievements,
+      userAchievements,
 
       // Use actual Supabase connection records.
       // Never use demo/local connected-account records here.
