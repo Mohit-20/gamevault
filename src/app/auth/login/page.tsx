@@ -1,3 +1,4 @@
+
 "use client";
 
 import * as React from "react";
@@ -9,6 +10,7 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 export default function LoginPage() {
   const router = useRouter();
+
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
@@ -21,24 +23,39 @@ export default function LoginPage() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+
     if (!hasSupabase) {
-      router.push("/");
+      setError(
+        "Authentication is not configured. Please contact the administrator."
+      );
       return;
     }
+
     setLoading(true);
     setError(null);
+
     try {
       const supabase = createSupabaseBrowserClient();
-      const { error: authError } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
+
+      const { error: authError } =
+        await supabase.auth.signInWithPassword({
+          email,
+          password,
+        });
+
       if (authError) {
         setError(authError.message);
         return;
       }
-      router.push("/");
+
+      router.replace("/");
       router.refresh();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to sign in. Please try again."
+      );
     } finally {
       setLoading(false);
     }
@@ -51,7 +68,11 @@ export default function LoginPage() {
           <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--text)] text-[var(--bg)]">
             <Gamepad2 className="h-6 w-6" />
           </div>
-          <h1 className="text-2xl font-extrabold tracking-tight">Sign in to GameVault</h1>
+
+          <h1 className="text-2xl font-extrabold tracking-tight">
+            Sign in to GameVault
+          </h1>
+
           <p className="text-xs text-[var(--text-secondary)]">
             Track. Play. Complete. Compete.
           </p>
@@ -59,43 +80,61 @@ export default function LoginPage() {
 
         {!hasSupabase && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
-            Supabase is not configured yet — running in Local Demo Mode. Click below to open your workspace directly.
+            Supabase authentication is not configured.
           </div>
         )}
 
         <form onSubmit={handleLogin} className="space-y-4">
-          {hasSupabase && (
-            <>
-              <div>
-                <label className="block text-xs font-semibold mb-1.5">Email</label>
-                <Input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1.5">Password</label>
-                <Input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-              </div>
-            </>
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">
+              Email
+            </label>
+
+            <Input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              disabled={loading}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">
+              Password
+            </label>
+
+            <Input
+              type="password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              disabled={loading}
+            />
+          </div>
+
+          {error && (
+            <p className="text-xs text-red-600" role="alert">
+              {error}
+            </p>
           )}
-          {error && <p className="text-xs text-red-600">{error}</p>}
-          <Button type="submit" className="w-full" disabled={loading}>
-            {hasSupabase ? (loading ? "Signing in..." : "Sign in") : "Enter Local Demo Workspace"}
+
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={loading || !hasSupabase}
+          >
+            {loading ? "Signing in..." : "Sign in"}
           </Button>
         </form>
 
         <p className="text-center text-xs text-[var(--text-secondary)]">
           New to GameVault?{" "}
-          <Link href="/auth/signup" className="font-semibold text-[var(--text)] hover:underline">
+          <Link
+            href="/auth/signup"
+            className="font-semibold text-[var(--text)] hover:underline"
+          >
             Create an account
           </Link>
         </p>
