@@ -1,193 +1,456 @@
+
 import { NextResponse } from "next/server";
-import { mutateDb, readDb } from "@/lib/data/store";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { syncXboxTitlesViaOpenXbl } from "@/lib/integrations/xbox";
 import { decryptSecret } from "@/lib/security/crypto";
-import { createSyncJobRecord, executeIsolatedSync } from "@/lib/sync/engine";
 import { slugify } from "@/lib/utils";
 
 export async function POST() {
-  const db = readDb();
-  const job = createSyncJobRecord(db.profile.id, "xbox", "manual");
-  const conn = db.connectedAccounts.find((c) => c.platformSlug === "xbox");
+  const supabase = await createSupabaseServerClient();
 
-  const { job: completedJob, logs } = await executeIsolatedSync(job, async () => {
-    if (!conn || conn.status !== "connected" || !conn.externalAccountId) {
-      return {
-        status: "failed",
-        itemsProcessed: 0,
-        itemsCreated: 0,
-        itemsUpdated: 0,
-        warnings: [],
-        errorMessage:
-          "Xbox Live is not connected. Connect with your Gamertag + OpenXBL key in Settings first, or use manual entry / CSV import.",
-      };
-    }
-
-    let apiKeyOverride: string | undefined;
-    const encrypted = db.encryptedCredentials?.xbox;
-    if (encrypted) {
-      const parsed = JSON.parse(decryptSecret(encrypted)) as { apiKey?: string };
-      apiKeyOverride = parsed.apiKey;
-    }
-
-    const payload = await syncXboxTitlesViaOpenXbl(
-      conn.externalAccountId,
-      apiKeyOverride
+  if (!supabase) {
+    return NextResponse.json(
+      { error: "Authentication service is unavailable." },
+      { status: 503 }
     );
+  }
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return NextResponse.json(
+      { error: "Authentication required." },
+      { status: 401 }
+    );
+  }
+
+  const admin = createSupabaseAdminClient();
+  const now = new Date().toISOString();
+  let jobId: string | null = null;
+
+  try {
+    // Load the user's Xbox connection and encrypted credentials.
+    const { data: connection, error: connectionError } = await admin
+      .from("connected_accounts")
+      .select("id, encrypted_credentials, external_account_id")
+      .eq("user_id", user.id)
+      .eq("platform_slug", "xbox")
+      .eq("status", "connected")
+      .maybeSingle();
+
+    if (connectionError) throw connectionError;
+
+    if (!connection?.encrypted_credentials) {
+      return NextResponse.json(
+        { error: "Xbox is not connected. Connect it in Settings first." },
+        { status: 400 }
+      );
+    }
+
+    const credentials = JSON.parse(
+      decryptSecret(connection.encrypted_credentials)
+    ) as { apiKey?: string; xuid?: string };
+
+    const xuid = credentials.xuid || connection.external_account_id;
+
+    if (!xuid || !credentials.apiKey) {
+      return NextResponse.json(
+        { error: "Xbox credentials are incomplete. Reconnect Xbox in Settings." },
+        { status: 400 }
+      );
+    }
+
+    // Create persistent sync job.
+    const { data: job, error: jobError } = await admin
+      .from("sync_jobs")
+      .insert({
+        user_id: user.id,
+        connected_account_id: connection.id,
+        platform_slug: "xbox",
+        mode: "manual",
+        status: "running",
+        started_at: now,
+      })
+      .select("id")
+      .single();
+
+    if (jobError || !job) {
+      throw jobError ?? new Error("Could not create Xbox sync job.");
+    }
+
+    jobId = job.id;
+
+    // Fetch Xbox games and achievements from OpenXBL.
+    const payload = await syncXboxTitlesViaOpenXbl(
+      xuid,
+      credentials.apiKey
+    );
+
+    // Resolve Xbox platform IDs.
+    const { data: platforms, error: platformsError } = await admin
+      .from("platforms")
+      .select("id, slug")
+      .in("slug", ["xbox-series-x", "xbox-one"]);
+
+    if (platformsError) throw platformsError;
+
+    const platformIds = new Map(
+      (platforms ?? []).map((platform) => [
+        platform.slug,
+        platform.id,
+      ])
+    );
+
+    for (const slug of ["xbox-series-x", "xbox-one"]) {
+      if (!platformIds.has(slug)) {
+        throw new Error(
+          `Platform ${slug} is missing from the platforms table.`
+        );
+      }
+    }
 
     let created = 0;
     let updated = 0;
-    const now = new Date().toISOString();
 
-    mutateDb((draft) => {
-      for (const sg of payload.games) {
-        let game = draft.games.find(
-          (g) => g.title.toLowerCase().trim() === sg.name.toLowerCase().trim()
-        );
-        if (!game) {
-          game = {
-            id: `game-xb-${slugify(sg.name)}-${Math.random().toString(36).slice(2, 5)}`,
-            slug: slugify(sg.name),
-            title: sg.name,
-            summary: null,
-            coverUrl: sg.coverUrl ?? "/covers/halo-ring.svg",
-            heroUrl: sg.coverUrl ?? "/covers/halo-ring.svg",
-            genres: ["Xbox"],
-            developer: null,
-            publisher: null,
-            releaseDate: null,
-            estimatedHours: null,
-            platformSlugs: [sg.platformSlug],
-            metadataSource: "xbox",
-          };
-          draft.games.push(game);
-        } else if (!game.platformSlugs.includes(sg.platformSlug)) {
-          game.platformSlugs.push(sg.platformSlug);
-        }
+    const gameIds = new Map<string, string>();
+    const userGameIds = new Map<string, string>();
 
-        const existing = draft.userGames.find(
-          (ug) => ug.gameId === game!.id && ug.platformSlug === sg.platformSlug
+    // Save games and user library records.
+    for (const syncedGame of payload.games) {
+      const platformId = platformIds.get(syncedGame.platformSlug);
+
+      if (!platformId) {
+        throw new Error(
+          `Missing platform ID for ${syncedGame.platformSlug}.`
         );
-        if (existing) {
-          if (sg.lastPlayedAt) {
-            existing.lastPlayedAt = sg.lastPlayedAt;
-            if (existing.status === "backlog") existing.status = "playing";
-          }
-          // Update only the Xbox-sourced component when OpenXBL returned a
-          // valid MinutesPlayed stat. Keep session/manual/imported minutes intact.
-          // A missing stat must not erase a previously saved Xbox playtime value.
-          if (sg.playtimeMinutes !== null) {
-            existing.syncedPlaytimeMinutes = sg.playtimeMinutes;
-            existing.isPlaytimeIncomplete = false;
-          }
-          existing.platformScoreEarned = sg.gamerscoreEarned;
-          existing.platformScoreTotal = sg.gamerscoreTotal;
-          existing.updatedAt = now;
-          updated += 1;
-        } else {
-          draft.userGames.unshift({
-            id: `ug-xb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            userId: draft.profile.id,
-            gameId: game.id,
-            platformSlug: sg.platformSlug,
-            status: sg.lastPlayedAt ? "playing" : "backlog",
-            syncedPlaytimeMinutes: sg.playtimeMinutes ?? 0,
-            sessionPlaytimeMinutes: 0,
-            manualPlaytimeMinutes: 0,
-            importedPlaytimeMinutes: 0,
-            primarySource: "platform_sync",
-            lastPlayedAt: sg.lastPlayedAt,
-            completedAt: null,
-            personalRating: null,
-            priority: 3,
-            notes: null,
-            playCount: null,
-            isPlaytimeIncomplete: sg.isPlaytimeIncomplete,
-            platformScoreEarned: sg.gamerscoreEarned,
-            platformScoreTotal: sg.gamerscoreTotal,
-            createdAt: now,
-            updatedAt: now,
-          });
-          created += 1;
+      }
+
+      const externalId = syncedGame.titleId;
+
+      // Find an existing game by its Xbox external ID first.
+      const { data: externalRecord, error: externalError } = await admin
+        .from("game_external_ids")
+        .select("game_id")
+        .eq("provider", "xbox")
+        .eq("external_id", externalId)
+        .maybeSingle();
+
+      if (externalError) throw externalError;
+
+      let gameId = externalRecord?.game_id as string | undefined;
+
+      // Fall back to matching the game title.
+      if (!gameId) {
+        const { data: existingGame, error: lookupError } = await admin
+          .from("games")
+          .select("id, platform_slugs")
+          .ilike("title", syncedGame.name)
+          .limit(1)
+          .maybeSingle();
+
+        if (lookupError) throw lookupError;
+
+        if (existingGame) {
+          gameId = existingGame.id;
+
+          const platformSlugs = Array.from(
+            new Set([
+              ...(existingGame.platform_slugs ?? []),
+              syncedGame.platformSlug,
+            ])
+          );
+
+          const { error } = await admin
+            .from("games")
+            .update({ platform_slugs: platformSlugs })
+            .eq("id", gameId);
+
+          if (error) throw error;
         }
       }
 
-      // Persist real achievement definitions and unlock state from OpenXBL.
-      for (const item of payload.achievements) {
-        const syncedGame = payload.games.find((g) => g.titleId === item.titleId);
-        if (!syncedGame) continue;
-        const game = draft.games.find((g) => g.title.toLowerCase().trim() === syncedGame.name.toLowerCase().trim());
-        if (!game) continue;
-        const userGame = draft.userGames.find((ug) => ug.gameId === game.id && ug.platformSlug === syncedGame.platformSlug);
-        if (!userGame) continue;
-        const externalId = `xbox:${item.titleId}:${item.externalId}`;
-        let achievement = draft.achievements.find((a) => a.platformSlug === "xbox" && a.externalId === externalId);
-        if (!achievement) {
-          achievement = {
-            id: `ach-${slugify(externalId)}`,
-            gameId: game.id,
-            platformSlug: "xbox",
-            externalId,
-            trophyGroupId: "base",
+      // Create a new master game when no match exists.
+      if (!gameId) {
+        const baseSlug = slugify(syncedGame.name);
+        const slug = `${baseSlug}-${externalId.toLowerCase()}`;
+
+        const { data: newGame, error: insertError } = await admin
+          .from("games")
+          .insert({
+            slug,
+            title: syncedGame.name,
+            summary: null,
+            cover_url: syncedGame.coverUrl,
+            hero_url: syncedGame.coverUrl,
+            genres: ["Xbox"],
+            platform_slugs: [syncedGame.platformSlug],
+            metadata_source: "xbox",
+          })
+          .select("id")
+          .single();
+
+        if (insertError || !newGame) {
+          throw insertError ?? new Error(
+            `Could not create game: ${syncedGame.name}`
+          );
+        }
+
+        gameId = newGame.id;
+      }
+
+      // Save the Xbox external title ID.
+      const { error: externalSaveError } = await admin
+        .from("game_external_ids")
+        .upsert(
+          {
+            game_id: gameId,
+            provider: "xbox",
+            external_id: externalId,
+            platform_slug: syncedGame.platformSlug,
+          },
+          { onConflict: "provider,external_id" }
+        );
+
+      if (externalSaveError) throw externalSaveError;
+
+      // gameIds.set(externalId, gameId);
+      if (gameId) {
+  gameIds.set(externalId, gameId);
+}
+
+      // Find the user's platform-specific library record.
+      const { data: existingUserGame, error: userGameLookupError } =
+        await admin
+          .from("user_games")
+          .select("id, synced_playtime_minutes, status")
+          .eq("user_id", user.id)
+          .eq("game_id", gameId)
+          .eq("platform_id", platformId)
+          .maybeSingle();
+
+      if (userGameLookupError) throw userGameLookupError;
+
+      let userGameId: string;
+
+      const playtime = Math.max(0, syncedGame.playtimeMinutes ?? 0);
+
+      if (existingUserGame) {
+        const { error } = await admin
+          .from("user_games")
+          .update({
+            synced_playtime_minutes: Math.max(
+              existingUserGame.synced_playtime_minutes ?? 0,
+              playtime
+            ),
+            last_played_at:
+              syncedGame.lastPlayedAt ?? undefined,
+            external_title_id: externalId,
+            primary_source: "platform_sync",
+            is_playtime_incomplete: syncedGame.isPlaytimeIncomplete,
+            updated_at: now,
+          })
+          .eq("id", existingUserGame.id)
+          .eq("user_id", user.id);
+
+        if (error) throw error;
+
+        userGameId = existingUserGame.id;
+        updated += 1;
+      } else {
+        const { data: newUserGame, error } = await admin
+          .from("user_games")
+          .insert({
+            user_id: user.id,
+            game_id: gameId,
+            platform_id: platformId,
+            external_title_id: externalId,
+            status: syncedGame.lastPlayedAt ? "playing" : "backlog",
+            synced_playtime_minutes: playtime,
+            session_playtime_minutes: 0,
+            manual_playtime_minutes: 0,
+            imported_playtime_minutes: 0,
+            primary_source: "platform_sync",
+            last_played_at: syncedGame.lastPlayedAt,
+            completed_at: null,
+            priority: 3,
+            play_count: null,
+            is_playtime_incomplete: syncedGame.isPlaytimeIncomplete,
+          })
+          .select("id")
+          .single();
+
+        if (error || !newUserGame) {
+          throw error ?? new Error(
+            `Could not add ${syncedGame.name} to library.`
+          );
+        }
+
+        userGameId = newUserGame.id;
+        created += 1;
+      }
+
+      userGameIds.set(externalId, userGameId);
+    }
+
+    // Save Xbox achievement definitions and unlock states.
+    for (const item of payload.achievements) {
+      const gameId = gameIds.get(item.titleId);
+      const userGameId = userGameIds.get(item.titleId);
+
+      if (!gameId || !userGameId) continue;
+
+      const externalId =
+        `xbox:${item.titleId}:${item.externalId}`;
+
+      const { data: achievement, error: achievementError } = await admin
+        .from("achievements")
+        .upsert(
+          {
+            game_id: gameId,
+            platform_slug: "xbox",
+            external_id: externalId,
+            trophy_group_id: "base",
             title: item.title,
             description: item.description,
-            iconUrl: item.iconUrl,
-            trophyTier: null,
+            icon_url: item.iconUrl,
+            trophy_tier: null,
             gamerscore: item.gamerscore,
-            rarityPercent: null,
-            isHidden: item.isHidden,
-          };
-          draft.achievements.push(achievement);
-        } else {
-          achievement.title = item.title;
-          achievement.description = item.description;
-          achievement.iconUrl = item.iconUrl;
-          achievement.gamerscore = item.gamerscore;
-          achievement.isHidden = item.isHidden;
-        }
-        const userAchievement = draft.userAchievements.find((ua) => ua.achievementId === achievement!.id && ua.userGameId === userGame.id);
-        if (userAchievement) {
-          userAchievement.unlocked = item.unlocked;
-          userAchievement.unlockedAt = item.unlockedAt;
-          userAchievement.source = "platform_sync";
-        } else {
-          draft.userAchievements.push({
-            id: `ua-${slugify(externalId)}`,
-            userId: draft.profile.id,
-            achievementId: achievement.id,
-            userGameId: userGame.id,
+            is_hidden: item.isHidden,
+          },
+          { onConflict: "game_id,platform_slug,external_id" }
+        )
+        .select("id")
+        .single();
+
+      if (achievementError || !achievement) {
+        throw achievementError ?? new Error(
+          "Could not save Xbox achievement."
+        );
+      }
+
+      const { error: userAchievementError } = await admin
+        .from("user_achievements")
+        .upsert(
+          {
+            user_id: user.id,
+            achievement_id: achievement.id,
+            user_game_id: userGameId,
             unlocked: item.unlocked,
-            unlockedAt: item.unlockedAt,
-            progressPercent: null,
+            unlocked_at: item.unlockedAt,
+            progress_percent: null,
             source: "platform_sync",
-          });
-        }
-      }
+          },
+          { onConflict: "user_id,achievement_id" }
+        );
 
-      const c = draft.connectedAccounts.find((x) => x.platformSlug === "xbox");
-      if (c) {
-        c.lastSyncedAt = now;
-        c.lastError = null;
-      }
-    });
+      if (userAchievementError) throw userAchievementError;
+    }
 
-    return {
-      status: payload.warnings.length > 0 ? "partial" : "succeeded",
-      itemsProcessed: payload.games.length,
-      itemsCreated: created,
-      itemsUpdated: updated,
+    // Update the Xbox connection.
+    const { error: connectionUpdateError } = await admin
+      .from("connected_accounts")
+      .update({
+        last_synced_at: now,
+        last_error: payload.warnings[0] ?? null,
+        metadata: {
+          gamerscore: payload.games.reduce(
+            (total, game) => total + game.gamerscoreEarned,
+            0
+          ),
+        },
+      })
+      .eq("user_id", user.id)
+      .eq("platform_slug", "xbox");
+
+    if (connectionUpdateError) throw connectionUpdateError;
+
+    // Complete the sync job.
+    const finalStatus =
+      payload.warnings.length > 0 ? "partial" : "succeeded";
+
+    const { data: completedJob, error: finishError } = await admin
+      .from("sync_jobs")
+      .update({
+        status: finalStatus,
+        items_processed: payload.games.length,
+        items_created: created,
+        items_updated: updated,
+        finished_at: new Date().toISOString(),
+      })
+      .eq("id", jobId)
+      .eq("user_id", user.id)
+      .select("*")
+      .single();
+
+    if (finishError) throw finishError;
+
+    const logRows = [
+      {
+        sync_job_id: jobId,
+        user_id: user.id,
+        level: "info",
+        message: `Xbox sync completed. Processed ${payload.games.length} games.`,
+      },
+      ...payload.warnings.map((warning) => ({
+        sync_job_id: jobId!,
+        user_id: user.id,
+        level: "warn",
+        message: warning,
+      })),
+    ];
+
+    const { error: logsError } = await admin
+      .from("sync_logs")
+      .insert(logRows);
+
+    if (logsError) throw logsError;
+
+    return NextResponse.json({
+      ok: true,
+      job: completedJob,
+      created,
+      updated,
+      achievements: payload.achievements.length,
       warnings: payload.warnings,
-      errorMessage: null,
-    };
-  });
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Xbox sync failed.";
 
-  mutateDb((draft) => {
-    draft.syncJobs.unshift(completedJob);
-    draft.syncLogs.unshift(...logs);
-  });
+    console.error("[Xbox Sync] Error:", error);
 
-  return NextResponse.json(
-    { job: completedJob, logs },
-    { status: completedJob.status === "failed" ? 400 : 200 }
-  );
+    if (jobId) {
+      await admin
+        .from("sync_jobs")
+        .update({
+          status: "failed",
+          error_message: message,
+          finished_at: new Date().toISOString(),
+        })
+        .eq("id", jobId)
+        .eq("user_id", user.id);
+
+      await admin.from("sync_logs").insert({
+        sync_job_id: jobId,
+        user_id: user.id,
+        level: "error",
+        message,
+      });
+    }
+
+    await admin
+      .from("connected_accounts")
+      .update({ last_error: message })
+      .eq("user_id", user.id)
+      .eq("platform_slug", "xbox");
+
+    return NextResponse.json(
+      { error: message },
+      { status: 500 }
+    );
+  }
 }

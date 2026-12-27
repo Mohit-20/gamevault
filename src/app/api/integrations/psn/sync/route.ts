@@ -1,222 +1,461 @@
+
 import { NextResponse } from "next/server";
-import { mutateDb, readDb } from "@/lib/data/store";
-import { syncPsnAccountData, type PsnStoredCredentials } from "@/lib/integrations/psn";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import {
+  syncPsnAccountData,
+  type PsnStoredCredentials,
+} from "@/lib/integrations/psn";
 import { decryptSecret, encryptSecret } from "@/lib/security/crypto";
-import { createSyncJobRecord, executeIsolatedSync } from "@/lib/sync/engine";
 import { slugify } from "@/lib/utils";
 
 export async function POST() {
-  const db = readDb();
-  const job = createSyncJobRecord(db.profile.id, "psn", "manual");
-  const encrypted = db.encryptedCredentials?.psn;
+  const supabase = await createSupabaseServerClient();
 
-  const { job: completedJob, logs } = await executeIsolatedSync(job, async () => {
-    if (!encrypted) {
-      return {
-        status: "failed",
-        itemsProcessed: 0,
-        itemsCreated: 0,
-        itemsUpdated: 0,
-        warnings: [],
-        errorMessage:
-          "PlayStation Network is not connected. Add your 64-character NPSSO token in Settings first.",
-      };
+  if (!supabase) {
+    return NextResponse.json(
+      { error: "Authentication service is unavailable." },
+      { status: 503 }
+    );
+  }
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return NextResponse.json(
+      { error: "Authentication required." },
+      { status: 401 }
+    );
+  }
+
+  const admin = createSupabaseAdminClient();
+  const now = new Date().toISOString();
+
+  let jobId: string | null = null;
+
+  try {
+    // Load this user's PSN connection and encrypted credentials.
+    const { data: connection, error: connectionError } = await admin
+      .from("connected_accounts")
+      .select(
+        "id, encrypted_credentials, external_account_id, external_username"
+      )
+      .eq("user_id", user.id)
+      .eq("platform_slug", "psn")
+      .eq("status", "connected")
+      .maybeSingle();
+
+    if (connectionError) throw connectionError;
+
+    if (!connection?.encrypted_credentials) {
+      return NextResponse.json(
+        { error: "PlayStation Network is not connected. Connect it in Settings first." },
+        { status: 400 }
+      );
     }
 
-    const creds = JSON.parse(decryptSecret(encrypted)) as PsnStoredCredentials;
-    const payload = await syncPsnAccountData(creds);
+    const credentials = JSON.parse(
+      decryptSecret(connection.encrypted_credentials)
+    ) as PsnStoredCredentials;
 
+    if (!credentials.onlineId) {
+      return NextResponse.json(
+        {
+          error:
+            "PSN Online ID is missing. Disconnect and reconnect your PlayStation account.",
+        },
+        { status: 400 }
+      );
+    }
+
+    // Create a persistent sync job.
+    const { data: job, error: jobError } = await admin
+      .from("sync_jobs")
+      .insert({
+        user_id: user.id,
+        connected_account_id: connection.id,
+        platform_slug: "psn",
+        mode: "manual",
+        status: "running",
+        started_at: now,
+      })
+      .select("id")
+      .single();
+
+    if (jobError || !job) throw jobError ?? new Error("Could not create sync job.");
+
+    jobId = job.id;
+
+    const payload = await syncPsnAccountData(credentials);
+
+    // Persist refreshed credentials without losing the Online ID.
     if (payload.refreshedTokens?.refreshToken) {
-      mutateDb((draft) => {
-        draft.encryptedCredentials ??= {};
-        draft.encryptedCredentials.psn = encryptSecret(
-          JSON.stringify({
-            npsso: creds.npsso,
-            refreshToken: payload.refreshedTokens!.refreshToken,
-          })
-        );
-      });
+      const encryptedCredentials = encryptSecret(
+        JSON.stringify({
+          npsso: credentials.npsso,
+          refreshToken: payload.refreshedTokens.refreshToken,
+          onlineId: credentials.onlineId,
+        })
+      );
+
+      const { error } = await admin
+        .from("connected_accounts")
+        .update({ encrypted_credentials: encryptedCredentials })
+        .eq("user_id", user.id)
+        .eq("platform_slug", "psn");
+
+      if (error) throw error;
     }
+
+    // Load platform UUIDs required by user_games and playtime_snapshots.
+    const { data: platforms, error: platformsError } = await admin
+      .from("platforms")
+      .select("id, slug")
+      .in("slug", ["ps5", "ps4"]);
+
+    if (platformsError) throw platformsError;
+
+    const platformIds = new Map(
+      (platforms ?? []).map((platform) => [platform.slug, platform.id])
+    );
 
     let created = 0;
     let updated = 0;
-    const now = new Date().toISOString();
 
-    mutateDb((draft) => {
-      for (const sg of payload.games) {
-        let game = draft.games.find(
-          (g) => g.title.toLowerCase().trim() === sg.name.toLowerCase().trim()
+    const gameIdsByTitle = new Map<string, string>();
+    const userGameIds = new Map<string, string>();
+
+    // Sync games and user game records.
+    for (const syncedGame of payload.games) {
+      const platformId = platformIds.get(syncedGame.platformSlug);
+
+      if (!platformId) {
+        throw new Error(
+          `Platform ${syncedGame.platformSlug} is missing from the platforms table.`
         );
-        if (!game) {
-          game = {
-            id: `game-psn-${slugify(sg.name)}-${Math.random().toString(36).slice(2, 5)}`,
-            slug: slugify(sg.name),
-            title: sg.name,
+      }
+
+      const slug = slugify(syncedGame.name);
+      const normalizedTitle = syncedGame.name.toLowerCase().trim();
+
+      const { data: existingGame, error: gameLookupError } = await admin
+        .from("games")
+        .select("id, platform_slugs")
+        .eq("slug", slug)
+        .maybeSingle();
+
+      if (gameLookupError) throw gameLookupError;
+
+      let gameId: string;
+
+      if (existingGame) {
+        const platformSlugs = Array.from(
+          new Set([
+            ...(existingGame.platform_slugs ?? []),
+            syncedGame.platformSlug,
+          ])
+        );
+
+        const { error } = await admin
+          .from("games")
+          .update({ platform_slugs: platformSlugs })
+          .eq("id", existingGame.id);
+
+        if (error) throw error;
+        gameId = existingGame.id;
+      } else {
+        const { data: newGame, error } = await admin
+          .from("games")
+          .insert({
+            slug,
+            title: syncedGame.name,
             summary: null,
-            coverUrl: sg.coverUrl ?? "/covers/stellar-bot.svg",
-            heroUrl: sg.coverUrl ?? "/covers/stellar-bot.svg",
+            cover_url: syncedGame.coverUrl,
+            hero_url: syncedGame.coverUrl,
             genres: ["PlayStation"],
-            developer: null,
-            publisher: null,
-            releaseDate: null,
-            estimatedHours: null,
-            platformSlugs: [sg.platformSlug],
-            metadataSource: "psn",
-          };
-          draft.games.push(game);
-        } else if (!game.platformSlugs.includes(sg.platformSlug)) {
-          game.platformSlugs.push(sg.platformSlug);
+            platform_slugs: [syncedGame.platformSlug],
+            metadata_source: "psn",
+          })
+          .select("id")
+          .single();
+
+        if (error || !newGame) {
+          throw error ?? new Error(`Could not create game: ${syncedGame.name}`);
         }
 
-        const existing = draft.userGames.find(
-          (ug) => ug.gameId === game!.id && ug.platformSlug === sg.platformSlug
-        );
-        if (existing) {
-          const previousMinutes = existing.syncedPlaytimeMinutes;
-          const nextMinutes = Math.max(previousMinutes, sg.playtimeMinutes);
-          existing.syncedPlaytimeMinutes = nextMinutes;
-          if (nextMinutes > previousMinutes) {
-            const snapshotDate = now.slice(0, 10);
-            const priorSnapshot = draft.playtimeSnapshots.find(
-              (snapshot) => snapshot.userGameId === existing!.id && snapshot.snapshotDate === snapshotDate
-            );
-            if (priorSnapshot) {
-              priorSnapshot.totalMinutes = nextMinutes;
-              priorSnapshot.deltaMinutes += nextMinutes - previousMinutes;
-            } else {
-              draft.playtimeSnapshots.push({
-                id: `snap-${existing.id}-${snapshotDate}`,
-                userId: existing.userId,
-                userGameId: existing.id,
-                platformSlug: existing.platformSlug,
-                snapshotDate,
-                totalMinutes: nextMinutes,
-                deltaMinutes: nextMinutes - previousMinutes,
+        gameId = newGame.id;
+      }
+
+      gameIdsByTitle.set(
+        `${syncedGame.titleId}:${syncedGame.platformSlug}`,
+        gameId
+      );
+
+      const { data: existingUserGame, error: userGameLookupError } =
+        await admin
+          .from("user_games")
+          .select("id, synced_playtime_minutes")
+          .eq("user_id", user.id)
+          .eq("game_id", gameId)
+          .eq("platform_id", platformId)
+          .maybeSingle();
+
+      if (userGameLookupError) throw userGameLookupError;
+
+      const previousMinutes =
+        existingUserGame?.synced_playtime_minutes ?? 0;
+
+      const nextMinutes = Math.max(
+        previousMinutes,
+        syncedGame.playtimeMinutes
+      );
+
+      let userGameId: string;
+
+      if (existingUserGame) {
+        const { error } = await admin
+          .from("user_games")
+          .update({
+            synced_playtime_minutes: nextMinutes,
+            primary_source: "platform_sync",
+            last_played_at: syncedGame.lastPlayedAt,
+            play_count: syncedGame.playCount,
+            is_playtime_incomplete: syncedGame.playtimeMinutes === 0,
+            updated_at: now,
+          })
+          .eq("id", existingUserGame.id)
+          .eq("user_id", user.id);
+
+        if (error) throw error;
+
+        userGameId = existingUserGame.id;
+        updated += 1;
+
+        // Record only newly observed playtime.
+        if (nextMinutes > previousMinutes) {
+          const snapshotDate = now.slice(0, 10);
+
+          const { data: snapshot, error: snapshotLookupError } = await admin
+            .from("playtime_snapshots")
+            .select("id, total_minutes, delta_minutes")
+            .eq("user_game_id", userGameId)
+            .eq("snapshot_date", snapshotDate)
+            .eq("source", "platform_sync")
+            .maybeSingle();
+
+          if (snapshotLookupError) throw snapshotLookupError;
+
+          if (snapshot) {
+            const { error } = await admin
+              .from("playtime_snapshots")
+              .update({
+                total_minutes: nextMinutes,
+                delta_minutes:
+                  snapshot.delta_minutes + nextMinutes - previousMinutes,
+              })
+              .eq("id", snapshot.id)
+              .eq("user_id", user.id);
+
+            if (error) throw error;
+          } else {
+            const { error } = await admin
+              .from("playtime_snapshots")
+              .insert({
+                user_id: user.id,
+                user_game_id: userGameId,
+                platform_id: platformId,
+                snapshot_date: snapshotDate,
+                total_minutes: nextMinutes,
+                delta_minutes: nextMinutes - previousMinutes,
                 source: "platform_sync",
               });
-            }
+
+            if (error) throw error;
           }
-          existing.primarySource = "platform_sync";
-          if (sg.lastPlayedAt) existing.lastPlayedAt = sg.lastPlayedAt;
-          if (sg.playCount !== null) existing.playCount = sg.playCount;
-          existing.updatedAt = now;
-          updated += 1;
-        } else {
-          draft.userGames.unshift({
-            id: `ug-psn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            userId: draft.profile.id,
-            gameId: game.id,
-            platformSlug: sg.platformSlug,
-            status:
-              sg.trophyProgressPercent === 100
-                ? "completed"
-                : sg.playtimeMinutes > 0
-                ? "playing"
-                : "backlog",
-            syncedPlaytimeMinutes: sg.playtimeMinutes,
-            sessionPlaytimeMinutes: 0,
-            manualPlaytimeMinutes: 0,
-            importedPlaytimeMinutes: 0,
-            primarySource: "platform_sync",
-            lastPlayedAt: sg.lastPlayedAt,
-            completedAt: sg.trophyProgressPercent === 100 ? now : null,
-            personalRating: null,
-            priority: 3,
-            notes: null,
-            playCount: sg.playCount,
-            isPlaytimeIncomplete: sg.playtimeMinutes === 0,
-            createdAt: now,
-            updatedAt: now,
-          });
-          created += 1;
         }
+      } else {
+        const { data: newUserGame, error } = await admin
+          .from("user_games")
+          .insert({
+            user_id: user.id,
+            game_id: gameId,
+            platform_id: platformId,
+            status:
+              syncedGame.trophyProgressPercent === 100
+                ? "completed"
+                : syncedGame.playtimeMinutes > 0
+                  ? "playing"
+                  : "backlog",
+            synced_playtime_minutes: syncedGame.playtimeMinutes,
+            session_playtime_minutes: 0,
+            manual_playtime_minutes: 0,
+            imported_playtime_minutes: 0,
+            primary_source: "platform_sync",
+            last_played_at: syncedGame.lastPlayedAt,
+            completed_at:
+              syncedGame.trophyProgressPercent === 100 ? now : null,
+            priority: 3,
+            play_count: syncedGame.playCount,
+            is_playtime_incomplete: syncedGame.playtimeMinutes === 0,
+          })
+          .select("id")
+          .single();
+
+        if (error || !newUserGame) {
+          throw error ?? new Error(`Could not add ${syncedGame.name} to library.`);
+        }
+
+        userGameId = newUserGame.id;
+        created += 1;
       }
 
-      // Persist individual trophy definitions and earned state. Upsert by the
-      // provider's title + platform + trophy id so repeat syncs remain idempotent.
-      for (const trophy of payload.achievements) {
-        const game = draft.games.find((g) =>
-          g.title.toLowerCase().trim() ===
-          payload.games.find((sg) => sg.titleId === trophy.titleId)?.name.toLowerCase().trim()
-        );
-        if (!game) continue;
-        const userGame = draft.userGames.find(
-          (ug) => ug.gameId === game.id && ug.platformSlug === trophy.platformSlug
-        );
-        if (!userGame) continue;
-        const externalId = `psn:${trophy.platformSlug}:${trophy.titleId}:${trophy.externalId}`;
-        let achievement = draft.achievements.find(
-          (a) => a.platformSlug === "psn" && a.externalId === externalId
-        );
-        if (!achievement) {
-          achievement = {
-            id: `ach-${slugify(externalId)}`,
-            gameId: game.id,
-            platformSlug: "psn",
-            externalId,
-            trophyGroupId: trophy.trophyGroupId,
+      userGameIds.set(
+        `${syncedGame.titleId}:${syncedGame.platformSlug}`,
+        userGameId
+      );
+    }
+
+    // Sync trophy definitions and the user's unlocked state.
+    for (const trophy of payload.achievements) {
+      const key = `${trophy.titleId}:${trophy.platformSlug}`;
+      const gameId = gameIdsByTitle.get(key);
+      const userGameId = userGameIds.get(key);
+
+      if (!gameId || !userGameId || !trophy.trophyTier) continue;
+
+      const externalId =
+        `psn:${trophy.platformSlug}:${trophy.titleId}:${trophy.externalId}`;
+
+      const { data: achievement, error: achievementError } = await admin
+        .from("achievements")
+        .upsert(
+          {
+            game_id: gameId,
+            platform_slug: "psn",
+            external_id: externalId,
+            trophy_group_id: trophy.trophyGroupId,
             title: trophy.title,
             description: trophy.description,
-            iconUrl: trophy.iconUrl,
-            trophyTier: trophy.trophyTier,
+            icon_url: trophy.iconUrl,
+            trophy_tier: trophy.trophyTier,
             gamerscore: null,
-            rarityPercent: null,
-            isHidden: trophy.isHidden,
-          };
-          draft.achievements.push(achievement);
-        } else {
-          achievement.title = trophy.title;
-          achievement.description = trophy.description;
-          achievement.iconUrl = trophy.iconUrl;
-          achievement.trophyTier = trophy.trophyTier;
-          achievement.isHidden = trophy.isHidden;
-        }
-        const userAchievement = draft.userAchievements.find(
-          (ua) => ua.achievementId === achievement!.id && ua.userGameId === userGame.id
-        );
-        if (userAchievement) {
-          userAchievement.unlocked = trophy.unlocked;
-          userAchievement.unlockedAt = trophy.unlockedAt;
-          userAchievement.source = "platform_sync";
-        } else {
-          draft.userAchievements.push({
-            id: `ua-${slugify(externalId)}`,
-            userId: draft.profile.id,
-            achievementId: achievement.id,
-            userGameId: userGame.id,
+            is_hidden: trophy.isHidden,
+          },
+          { onConflict: "game_id,platform_slug,external_id" }
+        )
+        .select("id")
+        .single();
+
+      if (achievementError || !achievement) {
+        throw achievementError ?? new Error("Could not save trophy.");
+      }
+
+      const { error: userAchievementError } = await admin
+        .from("user_achievements")
+        .upsert(
+          {
+            user_id: user.id,
+            achievement_id: achievement.id,
+            user_game_id: userGameId,
             unlocked: trophy.unlocked,
-            unlockedAt: trophy.unlockedAt,
-            progressPercent: null,
+            unlocked_at: trophy.unlockedAt,
+            progress_percent: null,
             source: "platform_sync",
-          });
-        }
-      }
+          },
+          { onConflict: "user_id,achievement_id" }
+        );
 
-      const conn = draft.connectedAccounts.find((c) => c.platformSlug === "psn");
-      if (conn) {
-        conn.lastSyncedAt = now;
-        conn.lastError = payload.warnings[0] ?? null;
-        conn.metadata = { ...conn.metadata, trophyLevel: payload.trophyLevel };
-      }
+      if (userAchievementError) throw userAchievementError;
+    }
+
+    // Update connection metadata.
+    const { error: connectionUpdateError } = await admin
+      .from("connected_accounts")
+      .update({
+        last_synced_at: now,
+        last_error: payload.warnings[0] ?? null,
+        metadata: { trophyLevel: payload.trophyLevel },
+      })
+      .eq("user_id", user.id)
+      .eq("platform_slug", "psn");
+
+    if (connectionUpdateError) throw connectionUpdateError;
+
+    const finalStatus = payload.warnings.length > 0 ? "partial" : "succeeded";
+
+    const { data: completedJob, error: finishError } = await admin
+      .from("sync_jobs")
+      .update({
+        status: finalStatus,
+        items_processed: payload.games.length,
+        items_created: created,
+        items_updated: updated,
+        finished_at: new Date().toISOString(),
+      })
+      .eq("id", jobId)
+      .eq("user_id", user.id)
+      .select("*")
+      .single();
+
+    if (finishError) throw finishError;
+
+    const logRows = [
+      {
+        sync_job_id: jobId,
+        user_id: user.id,
+        level: "info",
+        message: `PSN sync completed. Processed ${payload.games.length} games.`,
+      },
+      ...payload.warnings.map((warning) => ({
+        sync_job_id: jobId!,
+        user_id: user.id,
+        level: "warn",
+        message: warning,
+      })),
+    ];
+
+    const { data: logs, error: logsError } = await admin
+      .from("sync_logs")
+      .insert(logRows)
+      .select("*");
+
+    if (logsError) throw logsError;
+
+    return NextResponse.json({
+      job: completedJob,
+      logs: logs ?? [],
     });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "PSN sync failed.";
 
-    return {
-      status: payload.warnings.length > 0 ? "partial" : "succeeded",
-      itemsProcessed: payload.games.length,
-      itemsCreated: created,
-      itemsUpdated: updated,
-      warnings: payload.warnings,
-      errorMessage: null,
-    };
-  });
+    console.error("PSN sync error:", error);
 
-  mutateDb((draft) => {
-    draft.syncJobs.unshift(completedJob);
-    draft.syncLogs.unshift(...logs);
-  });
+    if (jobId) {
+      await admin
+        .from("sync_jobs")
+        .update({
+          status: "failed",
+          error_message: message,
+          finished_at: new Date().toISOString(),
+        })
+        .eq("id", jobId)
+        .eq("user_id", user.id);
 
-  return NextResponse.json(
-    { job: completedJob, logs },
-    { status: completedJob.status === "failed" ? 400 : 200 }
-  );
+      await admin.from("sync_logs").insert({
+        sync_job_id: jobId,
+        user_id: user.id,
+        level: "error",
+        message,
+      });
+    }
+
+    return NextResponse.json(
+      { error: "PSN sync failed. Check the sync logs for details." },
+      { status: 500 }
+    );
+  }
 }

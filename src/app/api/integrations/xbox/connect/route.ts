@@ -1,5 +1,7 @@
+
 import { NextRequest, NextResponse } from "next/server";
-import { mutateDb } from "@/lib/data/store";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import {
   isOpenXblConfigured,
   verifyXboxGamertag,
@@ -8,29 +10,101 @@ import {
 import { encryptSecret, hasEncryptionKey } from "@/lib/security/crypto";
 import { connectXboxSchema } from "@/lib/security/validation";
 
+const SAFE_COLUMNS =
+  "id, platform_slug, external_account_id, external_username, avatar_url, status, is_official_api, provider_label, capabilities, last_synced_at, last_error, metadata";
+
+function toSafeAccount(row: {
+  id: string;
+  platform_slug: string;
+  external_account_id: string;
+  external_username: string;
+  avatar_url: string | null;
+  status: string;
+  is_official_api: boolean;
+  provider_label: string;
+  capabilities: Record<string, unknown>;
+  last_synced_at: string | null;
+  last_error: string | null;
+  metadata: Record<string, unknown>;
+}) {
+  return {
+    id: row.id,
+    platformSlug: row.platform_slug,
+    externalAccountId: row.external_account_id,
+    externalUsername: row.external_username,
+    avatarUrl: row.avatar_url,
+    status: row.status,
+    isOfficialApi: row.is_official_api,
+    providerLabel: row.provider_label,
+    capabilities: row.capabilities,
+    lastSyncedAt: row.last_synced_at,
+    lastError: row.last_error,
+    metadata: row.metadata,
+  };
+}
+
+async function getAuthenticatedUser() {
+  const supabase = await createSupabaseServerClient();
+
+  if (!supabase) return null;
+
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser();
+
+  if (error || !user) return null;
+
+  return user;
+}
+
 export async function POST(req: NextRequest) {
+  const user = await getAuthenticatedUser();
+
+  if (!user) {
+    return NextResponse.json(
+      { error: "Authentication required." },
+      { status: 401 }
+    );
+  }
+
   let body: unknown;
+
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
-  }
-
-  const parsed = connectXboxSchema.safeParse(body);
-  if (!parsed.success) {
     return NextResponse.json(
-      { error: parsed.error.issues[0]?.message ?? "Invalid Xbox connection input." },
+      { error: "Invalid JSON body." },
       { status: 400 }
     );
   }
 
-  const hasKey = Boolean(parsed.data.apiKey?.trim()) || isOpenXblConfigured();
-  if (!hasKey) {
+  const parsed = connectXboxSchema.safeParse(body);
+
+  if (!parsed.success) {
     return NextResponse.json(
       {
         error:
-          "No OpenXBL API key configured. Provide a key from xbl.io or set OPENXBL_API_KEY in .env.local. Microsoft does not offer a public official Xbox consumer API.",
+          parsed.error.issues[0]?.message ??
+          "Invalid Xbox connection input.",
       },
+      { status: 400 }
+    );
+  }
+
+  const apiKey =
+    parsed.data.apiKey?.trim() || process.env.OPENXBL_API_KEY;
+
+  if (!apiKey || !isOpenXblConfigured() && !parsed.data.apiKey?.trim()) {
+    return NextResponse.json(
+      { error: "No OpenXBL API key is configured." },
+      { status: 503 }
+    );
+  }
+
+  if (!hasEncryptionKey()) {
+    return NextResponse.json(
+      { error: "Server encryption is not configured." },
       { status: 503 }
     );
   }
@@ -38,53 +112,112 @@ export async function POST(req: NextRequest) {
   try {
     const profile = await verifyXboxGamertag(
       parsed.data.gamertag,
-      parsed.data.apiKey
+      apiKey
     );
 
-    const account = mutateDb((db) => {
-      if (parsed.data.apiKey && hasEncryptionKey()) {
-        db.encryptedCredentials ??= {};
-        db.encryptedCredentials.xbox = encryptSecret(
-          JSON.stringify({ apiKey: parsed.data.apiKey, xuid: profile.xuid })
-        );
-      }
-      const conn = db.connectedAccounts.find((c) => c.platformSlug === "xbox");
-      if (conn) {
-        conn.externalAccountId = profile.xuid;
-        conn.externalUsername = profile.gamertag;
-        conn.avatarUrl = profile.avatarUrl;
-        conn.status = "connected";
-        conn.isOfficialApi = false;
-        conn.providerLabel = "OpenXBL (Unofficial read-only)";
-        conn.capabilities = XBOX_CAPABILITIES;
-        conn.lastError = null;
-        conn.metadata = { gamerscore: profile.gamerscore };
-      }
-      return conn;
-    });
+    const encryptedCredentials = encryptSecret(
+      JSON.stringify({
+        apiKey,
+        xuid: profile.xuid,
+      })
+    );
 
-    return NextResponse.json({ ok: true, account });
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to verify Xbox gamertag via OpenXBL.";
-    return NextResponse.json({ error: message }, { status: 502 });
+    const admin = createSupabaseAdminClient();
+
+    const { data, error } = await admin
+      .from("connected_accounts")
+      .upsert(
+        {
+          user_id: user.id,
+          platform_slug: "xbox",
+          external_account_id: profile.xuid,
+          external_username: profile.gamertag,
+          avatar_url: profile.avatarUrl,
+          encrypted_credentials: encryptedCredentials,
+          status: "connected",
+          is_official_api: false,
+          provider_label: "OpenXBL (Unofficial read-only)",
+          capabilities: XBOX_CAPABILITIES,
+          last_error: null,
+          metadata: {
+            gamerscore: profile.gamerscore,
+          },
+        },
+        { onConflict: "user_id,platform_slug" }
+      )
+      .select(SAFE_COLUMNS)
+      .single();
+
+    if (error || !data) {
+      console.error("Xbox connection database error:", error);
+      return NextResponse.json(
+        { error: "Could not save the Xbox connection." },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({
+      ok: true,
+      account: toSafeAccount(data),
+    });
+  } catch (error) {
+    console.error("Xbox connection error:", error);
+
+    return NextResponse.json(
+      { error: "Could not complete the Xbox connection." },
+      { status: 500 }
+    );
   }
 }
 
 export async function DELETE() {
-  const account = mutateDb((db) => {
-    if (db.encryptedCredentials) delete db.encryptedCredentials.xbox;
-    const conn = db.connectedAccounts.find((c) => c.platformSlug === "xbox");
-    if (conn) {
-      conn.externalAccountId = "";
-      conn.externalUsername = "Not connected";
-      conn.avatarUrl = null;
-      conn.status = "disconnected";
-      conn.lastSyncedAt = null;
-      conn.lastError = null;
-      conn.metadata = {};
+  const user = await getAuthenticatedUser();
+
+  if (!user) {
+    return NextResponse.json(
+      { error: "Authentication required." },
+      { status: 401 }
+    );
+  }
+
+  try {
+    const admin = createSupabaseAdminClient();
+
+    const { data, error } = await admin
+      .from("connected_accounts")
+      .update({
+        external_account_id: "",
+        external_username: "Not connected",
+        avatar_url: null,
+        encrypted_credentials: null,
+        status: "disconnected",
+        last_synced_at: null,
+        last_error: null,
+        metadata: {},
+      })
+      .eq("user_id", user.id)
+      .eq("platform_slug", "xbox")
+      .select(SAFE_COLUMNS)
+      .maybeSingle();
+
+    if (error) {
+      console.error("Xbox disconnect database error:", error);
+      return NextResponse.json(
+        { error: "Could not disconnect the Xbox account." },
+        { status: 500 }
+      );
     }
-    return conn;
-  });
-  return NextResponse.json({ ok: true, account });
+
+    return NextResponse.json({
+      ok: true,
+      account: data ? toSafeAccount(data) : null,
+    });
+  } catch (error) {
+    console.error("Xbox disconnect error:", error);
+
+    return NextResponse.json(
+      { error: "Could not disconnect the Xbox account." },
+      { status: 500 }
+    );
+  }
 }

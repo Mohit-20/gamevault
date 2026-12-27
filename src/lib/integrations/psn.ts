@@ -9,6 +9,7 @@ import {
   getUserTrophiesEarnedForTitle,
   getUserTrophyProfileSummary,
 } from "psn-api";
+
 import { parseIsoDurationToMinutes } from "@/lib/utils";
 import { withRetry } from "@/lib/security/rate-limit";
 import type { ConnectorCapabilities } from "@/types/gamevault";
@@ -73,22 +74,30 @@ export interface PsnSyncPayload {
 export interface PsnStoredCredentials {
   npsso: string;
   refreshToken?: string;
+  onlineId: string;
 }
 
 /** Exchange NPSSO for tokens and verify the PSN profile. */
-export async function verifyAndAuthenticatePsn(npsso: string): Promise<{
+export async function verifyAndAuthenticatePsn(
+  npsso: string
+): Promise<{
   onlineId: string;
   accountId: string;
   avatarUrl: string | null;
   trophyLevel: number | null;
   refreshToken?: string;
 }> {
-  const accessCode = await withRetry(() => exchangeNpssoForAccessCode(npsso), {
-    retries: 2,
-    baseDelayMs: 500,
-  });
+  const accessCode = await withRetry(
+    () => exchangeNpssoForAccessCode(npsso),
+    {
+      retries: 2,
+      baseDelayMs: 500,
+    }
+  );
+
   const tokens = await exchangeAccessCodeForAuthTokens(accessCode);
   const auth = { accessToken: tokens.accessToken };
+
   const { profile } = await getProfileFromUserName(auth, "Bucky3488");
 
   const avatarUrl =
@@ -97,6 +106,7 @@ export async function verifyAndAuthenticatePsn(npsso: string): Promise<{
     null;
 
   let trophyLevel: number | null = null;
+
   try {
     const summary = await getUserTrophyProfileSummary(auth, "me");
     const lvl = Number(summary.trophyLevel);
@@ -118,65 +128,126 @@ export async function verifyAndAuthenticatePsn(npsso: string): Promise<{
 export async function syncPsnAccountData(
   creds: PsnStoredCredentials
 ): Promise<PsnSyncPayload> {
+  const syncStartedAt = Date.now();
+
+  const log = (message: string) => {
+    const elapsed = ((Date.now() - syncStartedAt) / 1000).toFixed(1);
+    console.log(`[PSN SYNC +${elapsed}s] ${message}`);
+  };
+
   const warnings: string[] = [];
+
   let accessToken: string;
   let newRefreshToken: string | undefined = creds.refreshToken;
   let expiresIn = 3600;
 
+  log("Starting PSN authentication");
+
   if (creds.refreshToken) {
     try {
-      const refreshed = await exchangeRefreshTokenForAuthTokens(creds.refreshToken);
+      log("Refreshing PSN access token");
+
+      const refreshed = await exchangeRefreshTokenForAuthTokens(
+        creds.refreshToken
+      );
+
       accessToken = refreshed.accessToken;
       newRefreshToken = refreshed.refreshToken ?? creds.refreshToken;
       expiresIn = refreshed.expiresIn;
-    } catch {
+
+      log("Access token refreshed successfully");
+    } catch (error) {
+      log(
+        `Refresh failed; falling back to NPSSO: ${
+          error instanceof Error ? error.message : "Unknown error"
+        }`
+      );
+
       const accessCode = await exchangeNpssoForAccessCode(creds.npsso);
       const tokens = await exchangeAccessCodeForAuthTokens(accessCode);
+
       accessToken = tokens.accessToken;
       newRefreshToken = tokens.refreshToken;
       expiresIn = tokens.expiresIn;
+
+      log("NPSSO authentication successful");
     }
   } else {
+    log("No refresh token; authenticating through NPSSO");
+
     const accessCode = await exchangeNpssoForAccessCode(creds.npsso);
     const tokens = await exchangeAccessCodeForAuthTokens(accessCode);
+
     accessToken = tokens.accessToken;
     newRefreshToken = tokens.refreshToken;
     expiresIn = tokens.expiresIn;
+
+    log("NPSSO authentication successful");
   }
 
   const auth = { accessToken };
 
-  // Resolve profile using the public PSN Online ID. Avoid the previous
-  // getProfileFromAccountId(auth, "me") call that returned accountId HTTP 400.
-  const { profile } = await getProfileFromUserName(auth, "Bucky3488");
+  if (!creds.onlineId) {
+    throw new Error(
+      "PSN Online ID is missing from stored credentials. Please reconnect your PlayStation account."
+    );
+  }
+
+  log(`Resolving PSN profile for ${creds.onlineId}`);
+
+  const { profile } = await getProfileFromUserName(auth, creds.onlineId);
+
   const onlineId = profile.onlineId;
   const accountId = profile.accountId;
 
   const avatarUrl =
-  profile.avatarUrls?.find((a) => a.size === "l")?.avatarUrl ??
-  profile.avatarUrls?.[0]?.avatarUrl ??
-  null;
+    profile.avatarUrls?.find((a) => a.size === "l")?.avatarUrl ??
+    profile.avatarUrls?.[0]?.avatarUrl ??
+    null;
+
+  log("PSN profile retrieved");
 
   let trophyLevel: number | null = null;
+
   try {
+    log("Fetching trophy profile summary");
+
     const summary = await getUserTrophyProfileSummary(auth, "me");
     const lvl = Number(summary.trophyLevel);
+
     trophyLevel = Number.isFinite(lvl) ? lvl : null;
-  } catch {
-    warnings.push("Trophy summary could not be retrieved (check PSN privacy settings).");
+
+    log(`Trophy profile retrieved. Level: ${trophyLevel}`);
+  } catch (error) {
+    warnings.push(
+      "Trophy summary could not be retrieved (check PSN privacy settings)."
+    );
+
+    log(
+      `Trophy summary unavailable: ${
+        error instanceof Error ? error.message : "Unknown error"
+      }`
+    );
   }
 
   const gameMap = new Map<string, PsnSyncedGame>();
 
   try {
+    log("Fetching played games");
+
     const played = await withRetry(
       () => getUserPlayedGames(auth, "me", { limit: 100, offset: 0 }),
       { retries: 2, baseDelayMs: 600 }
     );
+
     for (const item of played.titles ?? []) {
       const platformSlug: "ps5" | "ps4" =
-        String(item.category).toLowerCase().includes("ps5") ? "ps5" : "ps4";
+        String(item.category).toLowerCase().includes("ps5")
+          ? "ps5"
+          : "ps4";
+
       const key = `${platformSlug}:${item.name.toLowerCase().trim()}`;
+
       gameMap.set(key, {
         titleId: String(item.titleId ?? key),
         name: item.name,
@@ -189,29 +260,50 @@ export async function syncPsnAccountData(
         earnedTrophies: null,
       });
     }
-  } catch {
-    warnings.push("Played games & playtime endpoint failed or is restricted by privacy settings.");
+
+    log(`Played games retrieved: ${gameMap.size}`);
+  } catch (error) {
+    warnings.push(
+      "Played games & playtime endpoint failed or is restricted by privacy settings."
+    );
+
+    log(
+      `Played games request failed: ${
+        error instanceof Error ? error.message : "Unknown error"
+      }`
+    );
   }
 
   try {
+    log("Fetching PSN trophy titles");
+
     const titlesRes = await withRetry(
       () => getUserTitles(auth, "me", { limit: 200 }),
       { retries: 2, baseDelayMs: 600 }
     );
+
+    let titlesAdded = 0;
+
     for (const t of titlesRes.trophyTitles ?? []) {
-      const platformSlug: "ps5" | "ps4" = String(t.trophyTitlePlatform)
+      const platformSlug: "ps5" | "ps4" = String(
+        t.trophyTitlePlatform
+      )
         .toUpperCase()
         .includes("PS5")
         ? "ps5"
         : "ps4";
-      const key = `${platformSlug}:${t.trophyTitleName.toLowerCase().trim()}`;
+
+      const key = `${platformSlug}:${t.trophyTitleName
+        .toLowerCase()
+        .trim()}`;
+
       const existing = gameMap.get(key);
+
       if (existing) {
-        // Trophy endpoints require npCommunicationId (NPWR...), not the
-        // played-games endpoint's platform titleId (often CUSA/PPSA...).
         existing.titleId = t.npCommunicationId;
         existing.trophyProgressPercent = t.progress;
         existing.earnedTrophies = t.earnedTrophies;
+
         if (!existing.coverUrl && t.trophyTitleIconUrl) {
           existing.coverUrl = t.trophyTitleIconUrl;
         }
@@ -228,46 +320,135 @@ export async function syncPsnAccountData(
           earnedTrophies: t.earnedTrophies,
         });
       }
+
+      titlesAdded++;
     }
-  } catch {
-    warnings.push("Trophy titles could not be synced from PlayStation Network.");
+
+    log(`Trophy titles retrieved: ${titlesAdded}`);
+  } catch (error) {
+    warnings.push(
+      "Trophy titles could not be synced from PlayStation Network."
+    );
+
+    log(
+      `Trophy titles request failed: ${
+        error instanceof Error ? error.message : "Unknown error"
+      }`
+    );
   }
 
   const achievements: PsnSyncedAchievement[] = [];
-  const trophyTitles = gameMap.size ? Array.from(gameMap.values()).filter((g) => g.titleId && g.trophyProgressPercent !== null) : [];
-  // Sony exposes trophy definitions and the user's earned state through separate
-  // endpoints. Fetch both for each title; failed/hidden titles do not erase prior data.
-  for (const game of trophyTitles) {
-    const npServiceName = game.platformSlug === "ps4" ? "trophy" : "trophy2";
+
+  const trophyTitles = Array.from(gameMap.values()).filter(
+    (game) => game.titleId && game.trophyProgressPercent !== null
+  );
+
+  log(`Starting trophy sync for ${trophyTitles.length} games`);
+
+  // Intentionally sequential for this diagnostic run.
+  for (let i = 0; i < trophyTitles.length; i++) {
+    const game = trophyTitles[i] as PsnSyncedGame;
+
+    const npServiceName =
+      game.platformSlug === "ps4" ? "trophy" : "trophy2";
+
+    log(
+      `Fetching trophies ${i + 1}/${trophyTitles.length}: ${game.name}`
+    );
+
     try {
       const [definitions, earned] = await Promise.all([
-        getTitleTrophies(auth, game.titleId, "all", { npServiceName, limit: 1000 }),
-        getUserTrophiesEarnedForTitle(auth, "me", game.titleId, "all", { npServiceName, limit: 1000 }),
+        getTitleTrophies(auth, game.titleId, "all", {
+          npServiceName,
+          limit: 1000,
+        }),
+        getUserTrophiesEarnedForTitle(
+          auth,
+          "me",
+          game.titleId,
+          "all",
+          {
+            npServiceName,
+            limit: 1000,
+          }
+        ),
       ]);
-      const earnedById = new Map((earned.trophies ?? []).map((item) => [String(item.trophyId), item]));
+
+      log(`Trophy responses received: ${game.name}`);
+
+      const earnedById = new Map(
+        (earned.trophies ?? []).map((item) => [
+          String(item.trophyId),
+          item,
+        ])
+      );
+
+      let gameTrophyCount = 0;
+
       for (const trophy of definitions.trophies ?? []) {
         const externalId = String(trophy.trophyId);
         const userTrophy = earnedById.get(externalId);
-        const rawTier = String(trophy.trophyType ?? "").toLowerCase();
-        const tier = ["bronze", "silver", "gold", "platinum"].includes(rawTier) ? rawTier as PsnSyncedAchievement["trophyTier"] : null;
+
+        const rawTier = String(
+          trophy.trophyType ?? ""
+        ).toLowerCase();
+
+        const tier = [
+          "bronze",
+          "silver",
+          "gold",
+          "platinum",
+        ].includes(rawTier)
+          ? (rawTier as PsnSyncedAchievement["trophyTier"])
+          : null;
+
+        if (!tier) continue;
+
         achievements.push({
           titleId: game.titleId,
           platformSlug: game.platformSlug,
           externalId,
           trophyGroupId: "all",
-          title: String(trophy.trophyName ?? `Trophy ${externalId}`),
-          description: trophy.trophyDetail ? String(trophy.trophyDetail) : null,
-          iconUrl: trophy.trophyIconUrl ? String(trophy.trophyIconUrl) : null,
+          title: String(
+            trophy.trophyName ?? `Trophy ${externalId}`
+          ),
+          description: trophy.trophyDetail
+            ? String(trophy.trophyDetail)
+            : null,
+          iconUrl: trophy.trophyIconUrl
+            ? String(trophy.trophyIconUrl)
+            : null,
           trophyTier: tier,
           isHidden: Boolean(trophy.trophyHidden),
           unlocked: Boolean(userTrophy?.earned),
-          unlockedAt: userTrophy?.earnedDateTime ? String(userTrophy.earnedDateTime) : null,
+          unlockedAt: userTrophy?.earnedDateTime
+            ? String(userTrophy.earnedDateTime)
+            : null,
         });
+
+        gameTrophyCount++;
       }
+
+      log(
+        `Processed ${gameTrophyCount} trophies for ${game.name}`
+      );
     } catch (error) {
-      warnings.push(`Trophy details unavailable for ${game.name}: ${error instanceof Error ? error.message : "PSN request failed"}`);
+      const message =
+        error instanceof Error
+          ? error.message
+          : "PSN request failed";
+
+      warnings.push(
+        `Trophy details unavailable for ${game.name}: ${message}`
+      );
+
+      log(`Trophy fetch failed for ${game.name}: ${message}`);
     }
   }
+
+  log(
+    `PSN data fetch completed. Games: ${gameMap.size}, trophies: ${achievements.length}`
+  );
 
   return {
     onlineId,

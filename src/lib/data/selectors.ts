@@ -246,13 +246,21 @@ export function computeDashboardSummary(db: LocalDatabase) {
 
   const gameById = new Map(db.games.map((g) => [g.id, g]));
   const achById = new Map(db.achievements.map((a) => [a.id, a]));
+
   const recentAchievements = [...db.userAchievements]
     .filter((ua) => ua.unlocked && ua.unlockedAt)
-    .sort((a, b) => (b.unlockedAt ?? "").localeCompare(a.unlockedAt ?? ""))
+    .sort((a, b) =>
+      (b.unlockedAt ?? "").localeCompare(a.unlockedAt ?? "")
+    )
+    .filter((ua) => {
+      const achievement = achById.get(ua.achievementId);
+      return achievement !== undefined && gameById.has(achievement.gameId);
+    })
     .slice(0, 6)
     .map((ua) => {
       const ach = achById.get(ua.achievementId)!;
       const game = gameById.get(ach.gameId)!;
+
       return {
         id: ua.id,
         title: ach.title,
@@ -266,6 +274,7 @@ export function computeDashboardSummary(db: LocalDatabase) {
         gameId: game.id,
       };
     });
+
 
   return {
     totalPlaytimeMinutes,
