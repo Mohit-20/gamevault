@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+  <defs>
+    <linearGradient id="bg-nordic-frost" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#122130"/>
+      <stop offset="100%" stop-color="#355570"/>
+    </linearGradient>
+    <radialGradient id="glow-nordic-frost" cx="50%" cy="38%" r="55%">
+      <stop offset="0%" stop-color="#6BA3D6" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#122130" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="scrim-nordic-frost" x1="0" y1="0.45" x2="0" y2="1">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.72"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg-nordic-frost)"/>
+  <rect width="600" height="800" fill="url(#glow-nordic-frost)"/>
+  
+        <polygon points="0,560 150,310 300,560" fill="#000" opacity="0.35"/>
+        <polygon points="150,560 330,235 520,560" fill="#000" opacity="0.5"/>
+        <polygon points="340,560 510,330 620,560" fill="#000" opacity="0.35"/>
+        <polygon points="330,235 385,330 330,305 280,335" fill="#6BA3D6" opacity="0.65"/>
+        <circle cx="300" cy="210" r="76" fill="#D9E8F5" opacity="0.22"/>
+        <line x1="120" y1="540" x2="480" y2="540" stroke="#D9E8F5" stroke-width="2" opacity="0.3"/>
+      
+  <rect width="600" height="800" fill="url(#scrim-nordic-frost)"/>
+  <rect x="28" y="28" width="544" height="744" rx="8" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
+  <text x="48" y="688" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="52" font-weight="800" letter-spacing="2" fill="#FFFFFF">GOD OF WAR</text>
+  <text x="48" y="726" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="600" letter-spacing="4" fill="#D9E8F5">RAGNARÖK</text>
+</svg>

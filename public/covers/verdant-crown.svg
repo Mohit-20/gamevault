@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+  <defs>
+    <linearGradient id="bg-verdant-crown" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#122419"/>
+      <stop offset="100%" stop-color="#2E5A36"/>
+    </linearGradient>
+    <radialGradient id="glow-verdant-crown" cx="50%" cy="38%" r="55%">
+      <stop offset="0%" stop-color="#F4F7D7" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#122419" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="scrim-verdant-crown" x1="0" y1="0.45" x2="0" y2="1">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.72"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg-verdant-crown)"/>
+  <rect width="600" height="800" fill="url(#glow-verdant-crown)"/>
+  
+        <path d="M165 560 L165 300 Q165 150 300 150 Q435 150 435 300 L435 560 Z" fill="none" stroke="#C9DF8A" stroke-width="8" opacity="0.75"/>
+        <path d="M205 560 L205 320 Q205 210 300 210 Q395 210 395 320 L395 560 Z" fill="#F4F7D7" opacity="0.18"/>
+        <polygon points="300,255 340,365 300,475 260,365" fill="#C9DF8A" opacity="0.85"/>
+        <circle cx="300" cy="365" r="20" fill="#F4F7D7"/>
+      
+  <rect width="600" height="800" fill="url(#scrim-verdant-crown)"/>
+  <rect x="28" y="28" width="544" height="744" rx="8" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
+  <text x="48" y="688" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="52" font-weight="800" letter-spacing="2" fill="#FFFFFF">FABLE</text>
+  <text x="48" y="726" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="600" letter-spacing="4" fill="#C9DF8A">ALBION</text>
+</svg>

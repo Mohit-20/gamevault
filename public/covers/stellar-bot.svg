@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+  <defs>
+    <linearGradient id="bg-stellar-bot" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B2C78"/>
+      <stop offset="100%" stop-color="#1F6AE5"/>
+    </linearGradient>
+    <radialGradient id="glow-stellar-bot" cx="50%" cy="38%" r="55%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#0B2C78" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="scrim-stellar-bot" x1="0" y1="0.45" x2="0" y2="1">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.72"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg-stellar-bot)"/>
+  <rect width="600" height="800" fill="url(#glow-stellar-bot)"/>
+  
+        <circle cx="300" cy="340" r="130" fill="#7CD6FF" opacity="0.22"/>
+        <ellipse cx="300" cy="340" rx="220" ry="62" transform="rotate(-18 300 340)" fill="none" stroke="#FFFFFF" stroke-width="4" opacity="0.7"/>
+        <ellipse cx="300" cy="340" rx="190" ry="48" transform="rotate(24 300 340)" fill="none" stroke="#7CD6FF" stroke-width="3" opacity="0.8"/>
+        <circle cx="300" cy="340" r="68" fill="#FFFFFF" opacity="0.92"/>
+        <circle cx="276" cy="330" r="11" fill="#0B2C78"/>
+        <circle cx="324" cy="330" r="11" fill="#0B2C78"/>
+        <circle cx="465" cy="260" r="12" fill="#FFFFFF"/>
+        <circle cx="155" cy="220" r="6" fill="#7CD6FF"/>
+      
+  <rect width="600" height="800" fill="url(#scrim-stellar-bot)"/>
+  <rect x="28" y="28" width="544" height="744" rx="8" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
+  <text x="48" y="688" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="52" font-weight="800" letter-spacing="2" fill="#FFFFFF">ASTRO BOT</text>
+  <text x="48" y="726" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="600" letter-spacing="4" fill="#7CD6FF">PLAYSTATION STUDIOS</text>
+</svg>

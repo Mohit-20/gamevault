@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+  <defs>
+    <linearGradient id="bg-ember-citadel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1A1216"/>
+      <stop offset="100%" stop-color="#4A1E2B"/>
+    </linearGradient>
+    <radialGradient id="glow-ember-citadel" cx="50%" cy="38%" r="55%">
+      <stop offset="0%" stop-color="#FFE0E5" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#1A1216" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="scrim-ember-citadel" x1="0" y1="0.45" x2="0" y2="1">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.72"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg-ember-citadel)"/>
+  <rect width="600" height="800" fill="url(#glow-ember-citadel)"/>
+  
+        <polygon points="300,115 350,490 250,490" fill="#F08A9B" opacity="0.85"/>
+        <circle cx="300" cy="275" r="135" fill="none" stroke="#FFE0E5" stroke-width="3" opacity="0.4"/>
+        <path d="M120 480 Q300 340 480 480" fill="none" stroke="#FFE0E5" stroke-width="3" opacity="0.65"/>
+      
+  <rect width="600" height="800" fill="url(#scrim-ember-citadel)"/>
+  <rect x="28" y="28" width="544" height="744" rx="8" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
+  <text x="48" y="688" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="52" font-weight="800" letter-spacing="2" fill="#FFFFFF">SILKSONG</text>
+  <text x="48" y="726" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="600" letter-spacing="4" fill="#F08A9B">PHARLOOM</text>
+</svg>

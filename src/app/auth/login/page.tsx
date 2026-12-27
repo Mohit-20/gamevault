@@ -1,0 +1,105 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Gamepad2 } from "lucide-react";
+import { Button, Card, Input } from "@/components/ui/primitives";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+
+export default function LoginPage() {
+  const router = useRouter();
+  const [email, setEmail] = React.useState("");
+  const [password, setPassword] = React.useState("");
+  const [error, setError] = React.useState<string | null>(null);
+  const [loading, setLoading] = React.useState(false);
+
+  const hasSupabase = Boolean(
+    process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  );
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!hasSupabase) {
+      router.push("/");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { error: authError } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+      if (authError) {
+        setError(authError.message);
+        return;
+      }
+      router.push("/");
+      router.refresh();
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-screen items-center justify-center p-4 bg-[var(--bg)]">
+      <Card className="w-full max-w-md p-8 space-y-6">
+        <div className="flex flex-col items-center text-center gap-2">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--text)] text-[var(--bg)]">
+            <Gamepad2 className="h-6 w-6" />
+          </div>
+          <h1 className="text-2xl font-extrabold tracking-tight">Sign in to GameVault</h1>
+          <p className="text-xs text-[var(--text-secondary)]">
+            Track. Play. Complete. Compete.
+          </p>
+        </div>
+
+        {!hasSupabase && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
+            Supabase is not configured yet — running in Local Demo Mode. Click below to open your workspace directly.
+          </div>
+        )}
+
+        <form onSubmit={handleLogin} className="space-y-4">
+          {hasSupabase && (
+            <>
+              <div>
+                <label className="block text-xs font-semibold mb-1.5">Email</label>
+                <Input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1.5">Password</label>
+                <Input
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </div>
+            </>
+          )}
+          {error && <p className="text-xs text-red-600">{error}</p>}
+          <Button type="submit" className="w-full" disabled={loading}>
+            {hasSupabase ? (loading ? "Signing in..." : "Sign in") : "Enter Local Demo Workspace"}
+          </Button>
+        </form>
+
+        <p className="text-center text-xs text-[var(--text-secondary)]">
+          New to GameVault?{" "}
+          <Link href="/auth/signup" className="font-semibold text-[var(--text)] hover:underline">
+            Create an account
+          </Link>
+        </p>
+      </Card>
+    </div>
+  );
+}

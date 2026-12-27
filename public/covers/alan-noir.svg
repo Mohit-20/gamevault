@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+  <defs>
+    <linearGradient id="bg-alan-noir" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#111417"/>
+      <stop offset="100%" stop-color="#2C353D"/>
+    </linearGradient>
+    <radialGradient id="glow-alan-noir" cx="50%" cy="38%" r="55%">
+      <stop offset="0%" stop-color="#F2EFE9" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#111417" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="scrim-alan-noir" x1="0" y1="0.45" x2="0" y2="1">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.72"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg-alan-noir)"/>
+  <rect width="600" height="800" fill="url(#glow-alan-noir)"/>
+  
+        <circle cx="300" cy="325" r="152" fill="#F2EFE9" opacity="0.3"/>
+        <circle cx="300" cy="325" r="120" fill="#E07A5F" opacity="0.85"/>
+        <circle cx="322" cy="310" r="112" fill="#0B111E"/>
+        <path d="M90 480 Q300 410 510 480" fill="none" stroke="#F2EFE9" stroke-width="2.5" opacity="0.45"/>
+        <circle cx="140" cy="180" r="3" fill="#F2EFE9" opacity="0.8"/>
+        <circle cx="460" cy="150" r="4" fill="#F2EFE9" opacity="0.7"/>
+        <circle cx="490" cy="280" r="2.5" fill="#F2EFE9" opacity="0.6"/>
+      
+  <rect width="600" height="800" fill="url(#scrim-alan-noir)"/>
+  <rect x="28" y="28" width="544" height="744" rx="8" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
+  <text x="48" y="688" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="52" font-weight="800" letter-spacing="2" fill="#FFFFFF">ALAN WAKE II</text>
+  <text x="48" y="726" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="600" letter-spacing="4" fill="#E07A5F">BRIGHT FALLS</text>
+</svg>

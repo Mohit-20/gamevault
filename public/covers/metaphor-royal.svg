@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+  <defs>
+    <linearGradient id="bg-metaphor-royal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#191528"/>
+      <stop offset="100%" stop-color="#3C3066"/>
+    </linearGradient>
+    <radialGradient id="glow-metaphor-royal" cx="50%" cy="38%" r="55%">
+      <stop offset="0%" stop-color="#C7BDF2" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#191528" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="scrim-metaphor-royal" x1="0" y1="0.45" x2="0" y2="1">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.72"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg-metaphor-royal)"/>
+  <rect width="600" height="800" fill="url(#glow-metaphor-royal)"/>
+  
+        <circle cx="300" cy="340" r="145" fill="none" stroke="#E8C56E" stroke-width="6" opacity="0.85"/>
+        <circle cx="300" cy="275" r="95" fill="none" stroke="#C7BDF2" stroke-width="4" opacity="0.7"/>
+        <circle cx="235" cy="385" r="85" fill="none" stroke="#E8C56E" stroke-width="3.5" opacity="0.55"/>
+        <circle cx="365" cy="385" r="85" fill="none" stroke="#E8C56E" stroke-width="3.5" opacity="0.55"/>
+        <line x1="300" y1="120" x2="300" y2="540" stroke="#C7BDF2" stroke-width="4" opacity="0.75"/>
+      
+  <rect width="600" height="800" fill="url(#scrim-metaphor-royal)"/>
+  <rect x="28" y="28" width="544" height="744" rx="8" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
+  <text x="48" y="688" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="52" font-weight="800" letter-spacing="2" fill="#FFFFFF">METAPHOR</text>
+  <text x="48" y="726" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="600" letter-spacing="4" fill="#E8C56E">REFANTAZIO</text>
+</svg>

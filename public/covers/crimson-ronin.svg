@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+  <defs>
+    <linearGradient id="bg-crimson-ronin" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1C1414"/>
+      <stop offset="100%" stop-color="#4C2323"/>
+    </linearGradient>
+    <radialGradient id="glow-crimson-ronin" cx="50%" cy="38%" r="55%">
+      <stop offset="0%" stop-color="#F5D0C5" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#1C1414" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="scrim-crimson-ronin" x1="0" y1="0.45" x2="0" y2="1">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.72"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg-crimson-ronin)"/>
+  <rect width="600" height="800" fill="url(#glow-crimson-ronin)"/>
+  
+        <circle cx="300" cy="295" r="140" fill="#E66A5C" opacity="0.88"/>
+        <path d="M0 545 Q170 430 350 510 T600 450 L600 800 L0 800 Z" fill="#120B0B" opacity="0.95"/>
+        <circle cx="300" cy="295" r="175" fill="none" stroke="#F5D0C5" stroke-width="2" opacity="0.3"/>
+        <line x1="165" y1="530" x2="435" y2="475" stroke="#F5D0C5" stroke-width="3" opacity="0.65"/>
+      
+  <rect width="600" height="800" fill="url(#scrim-crimson-ronin)"/>
+  <rect x="28" y="28" width="544" height="744" rx="8" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
+  <text x="48" y="688" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="46" font-weight="800" letter-spacing="2" fill="#FFFFFF">GHOST OF YŌTEI</text>
+  <text x="48" y="726" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="600" letter-spacing="4" fill="#E66A5C">NORTHERN FRONTIER</text>
+</svg>
