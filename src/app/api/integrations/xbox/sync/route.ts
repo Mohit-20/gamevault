@@ -243,8 +243,7 @@ export async function POST() {
               existingUserGame.synced_playtime_minutes ?? 0,
               playtime
             ),
-            last_played_at:
-              syncedGame.lastPlayedAt ?? undefined,
+            last_played_at: syncedGame.lastPlayedAt ?? undefined,
             external_title_id: externalId,
             primary_source: "platform_sync",
             is_playtime_incomplete: syncedGame.isPlaytimeIncomplete,

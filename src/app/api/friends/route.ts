@@ -116,11 +116,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Could not load friends." }, { status: 500 });
     }
 
-    const friends: FriendProfileSummary[] = (friendships ?? []).map((row) => {
+    type FriendshipRow = {
+      id: string;
+      requester_id: string;
+      addressee_id: string;
+      status: string;
+      requester: { id: string; username: string; display_name: string; avatar_url: string | null; visibility: string }[];
+      addressee: { id: string; username: string; display_name: string; avatar_url: string | null; visibility: string }[];
+    };
+
+    const friends: FriendProfileSummary[] = ((friendships ?? []) as FriendshipRow[]).flatMap((row) => {
       const isSender = row.requester_id === user.id;
-      const other = isSender
-        ? (row.addressee as { id: string; username: string; display_name: string; avatar_url: string | null; visibility: string })
-        : (row.requester as { id: string; username: string; display_name: string; avatar_url: string | null; visibility: string });
+      const other = isSender ? row.addressee[0] : row.requester[0];
+      if (!other) return [];
 
       let friendshipStatus: FriendProfileSummary["friendshipStatus"];
       if (row.status === "accepted") {
@@ -135,7 +143,7 @@ export async function POST(req: NextRequest) {
         friendshipStatus = "incoming";
       }
 
-      return {
+      return [{
         id: other.id,
         username: other.username,
         displayName: other.display_name,
@@ -143,7 +151,7 @@ export async function POST(req: NextRequest) {
         visibility: other.visibility as FriendProfileSummary["visibility"],
         friendshipId: row.id,
         friendshipStatus,
-      };
+      }];
     });
 
     return NextResponse.json({ friends });

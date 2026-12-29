@@ -5,6 +5,7 @@
 **Branch:** `gamevault-bugfix`
 **Total fixes applied:** 19
 **Runtime tested:** No — static code edits only. All fixes require `npm run dev` to validate.
+**Last updated:** Added coding guidelines rule file + security scan findings (session 3).
 
 ---
 
@@ -130,6 +131,35 @@
 
 ---
 
+## Part B2 — Session 3 Changes
+
+### Coding Guidelines Rule File (CREATED)
+**Status:** DONE
+**Change:** Created `.amazonq/rules/coding-guidelines.md` with 5 sections:
+1. Think Before Coding — surface assumptions and tradeoffs before implementing.
+2. Simplicity First — no speculative features, no over-abstraction.
+3. Surgical Changes — touch only what's needed, clean up only your own orphans.
+4. Goal-Driven Execution — define verifiable success criteria before starting.
+5. GameVault-Specific Rules — dual-mode, admin vs server client, Supabase `[0]` indexing, `npm run typecheck` gate, single middleware file rule.
+**Purpose:** Automatically injected into every Amazon Q chat and inline completion in this workspace to prevent recurrence of the bug patterns fixed in sessions 1–2.
+**Files modified:** `.amazonq/rules/coding-guidelines.md` (created)
+
+### Security Scan — Full Codebase
+**Status:** FINDINGS DOCUMENTED (fixes deferred)
+**Change:** Ran a full SAST scan of `src/`. No deployment blockers found. Security findings identified for future remediation:
+
+| Severity | Count | Files |
+|----------|-------|-------|
+| Critical | 1 | `gamevault-provider.tsx` lines 132–133 — hardcoded credentials |
+| High | 1 | `xbox.ts` line 203 — SSRF (user-controlled URL in server-side fetch) |
+| High | 5 | `workspace/route.ts` line 369, `reviews/route.ts` lines 45/66/93 — XSS |
+| High | 14 | 8 files — log injection (unsanitized user input in console.log/error) |
+| High | 1 | `store.ts` line 100 — path traversal (file path from untrusted input) |
+
+**Decision:** Deferred by user. App builds and deploys cleanly. Findings visible in Code Issues panel.
+
+---
+
 ## Part C — Outstanding Tasks
 
 ### Xbox playtime investigation
@@ -197,6 +227,12 @@
 | — | Signup page `useSearchParams` Suspense | NEED TO VERIFY |
 | — | Analytics page charts | NEED TO VERIFY |
 | — | Delete `src/proxy.ts` dead file | DONE (TESTING PENDING) |
+| — | `.amazonq/rules/coding-guidelines.md` created | DONE |
+| — | Security scan — hardcoded credentials (`gamevault-provider.tsx`) | DEFERRED |
+| — | Security scan — SSRF (`xbox.ts`) | DEFERRED |
+| — | Security scan — XSS (`workspace/route.ts`, `reviews/route.ts`) | DEFERRED |
+| — | Security scan — log injection (8 files) | DEFERRED |
+| — | Security scan — path traversal (`store.ts`) | DEFERRED |
 
 ---
 
@@ -275,7 +311,13 @@
 - [x] Encrypted credentials never returned to client
 - [x] `force-dynamic` on workspace and export routes
 - [x] `src/proxy.ts` dead file deleted (was causing Vercel build error)
+- [x] `.amazonq/rules/coding-guidelines.md` created (prevents recurrence of past bug patterns)
 - [ ] `npm run typecheck` should be run to catch any regressions
+- [ ] Security: hardcoded credentials in `gamevault-provider.tsx` (DEFERRED)
+- [ ] Security: SSRF in `xbox.ts` (DEFERRED)
+- [ ] Security: XSS in `workspace/route.ts`, `reviews/route.ts` (DEFERRED)
+- [ ] Security: log injection across 8 API route files (DEFERRED)
+- [ ] Security: path traversal in `store.ts` (DEFERRED)
 
 ---
 
