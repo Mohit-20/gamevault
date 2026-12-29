@@ -193,12 +193,14 @@ export function computeDashboardSummary(db: LocalDatabase) {
     sourceTotals.imported += b.bySource.imported;
   }
 
-  // Last 7 days daily chart
+  // Last 7 days daily chart — use local calendar dates, not UTC
   const today = new Date();
+  const localDateKey = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const weeklyActivity = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(today);
     d.setDate(today.getDate() - (6 - i));
-    const key = d.toISOString().slice(0, 10);
+    const key = localDateKey(d);
     const label = d.toLocaleDateString("en-US", { weekday: "short" });
     const daySnaps = db.playtimeSnapshots.filter((s) => s.snapshotDate === key);
     const ps = daySnaps
@@ -210,7 +212,7 @@ export function computeDashboardSummary(db: LocalDatabase) {
     return { date: key, label, psHours: Number((ps / 60).toFixed(1)), xboxHours: Number((xbox / 60).toFixed(1)), totalMinutes: ps + xbox };
   });
 
-  // Last 30 days grouped into 4 weeks
+  // Last 30 days grouped into 4 weeks — use local calendar dates
   const monthlyActivity = Array.from({ length: 4 }, (_, w) => {
     const startDaysAgo = (3 - w) * 7 + 6;
     const endDaysAgo = (3 - w) * 7;
@@ -219,7 +221,7 @@ export function computeDashboardSummary(db: LocalDatabase) {
     for (let i = startDaysAgo; i >= endDaysAgo; i--) {
       const d = new Date(today);
       d.setDate(today.getDate() - i);
-      const key = d.toISOString().slice(0, 10);
+      const key = localDateKey(d);
       for (const s of db.playtimeSnapshots) {
         if (s.snapshotDate !== key) continue;
         if (s.platformSlug === "ps5" || s.platformSlug === "ps4") ps += s.deltaMinutes;

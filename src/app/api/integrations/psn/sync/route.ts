@@ -236,7 +236,9 @@ export async function POST() {
 
         // Record only newly observed playtime.
         if (nextMinutes > previousMinutes) {
-          const snapshotDate = now.slice(0, 10);
+          // Use local calendar date so snapshots align with the user's timezone.
+          const nowLocal = new Date();
+          const snapshotDate = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, "0")}-${String(nowLocal.getDate()).padStart(2, "0")}`;
 
           const { data: snapshot, error: snapshotLookupError } = await admin
             .from("playtime_snapshots")

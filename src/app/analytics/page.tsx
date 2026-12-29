@@ -43,7 +43,7 @@ export default function AnalyticsPage() {
       : (() => {
           const d = new Date();
           d.setDate(d.getDate() - Number(rangeDays));
-          return d.toISOString().slice(0, 10);
+          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
         })();
 
   const filteredSnaps = data.playtimeSnapshots.filter((s) => {
@@ -133,11 +133,11 @@ export default function AnalyticsPage() {
     .slice(0, 6)
     .map(([genre, mins]) => ({ genre, hours: Number((mins / 60).toFixed(1)) }));
 
-  // 90-day calendar heatmap
+  // 90-day calendar heatmap — local dates
   const calendarDays = Array.from({ length: 84 }, (_, idx) => {
     const d = new Date();
     d.setDate(d.getDate() - (83 - idx));
-    const key = d.toISOString().slice(0, 10);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const mins = filteredSnaps
       .filter((s) => s.snapshotDate === key)
       .reduce((sum, s) => sum + s.deltaMinutes, 0) + filteredSessions

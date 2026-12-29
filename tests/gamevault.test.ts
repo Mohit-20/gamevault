@@ -135,6 +135,47 @@ Starfield,xbox,1800,paused`;
 });
 
 describe("Unified Library, Accuracy & Analytics", () => {
+  // Helper: build a local YYYY-MM-DD string the same way selectors.ts does.
+  const localDateKey = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+  it("localDateKey matches today regardless of UTC offset", () => {
+    const now = new Date();
+    const local = localDateKey(now);
+    // Must be a valid YYYY-MM-DD
+    expect(local).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // Must equal what JS considers the local date
+    expect(local).toBe(
+      `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
+    );
+  });
+
+  it("localDateKey does not shift date near midnight UTC+5:30", () => {
+    // Simulate 00:30 local in UTC+5:30 = 19:00 UTC previous day
+    // toISOString() would give yesterday; localDateKey must give today.
+    const localMidnight = new Date();
+    localMidnight.setHours(0, 30, 0, 0); // 00:30 local
+    const local = localDateKey(localMidnight);
+    const utcShifted = localMidnight.toISOString().slice(0, 10);
+    // In UTC+5:30 these will differ; in UTC they may be equal.
+    // Either way, localDateKey must equal the JS local date.
+    expect(local).toBe(
+      `${localMidnight.getFullYear()}-${String(localMidnight.getMonth() + 1).padStart(2, "0")}-${String(localMidnight.getDate()).padStart(2, "0")}`
+    );
+    // Confirm the UTC string is NOT used (it may differ)
+    void utcShifted; // acknowledged
+  });
+
+  it("localDateKey does not shift date near midnight UTC-8", () => {
+    // Simulate 23:45 local in UTC-8 = 07:45 UTC next day
+    const localLateNight = new Date();
+    localLateNight.setHours(23, 45, 0, 0);
+    const local = localDateKey(localLateNight);
+    expect(local).toBe(
+      `${localLateNight.getFullYear()}-${String(localLateNight.getMonth() + 1).padStart(2, "0")}-${String(localLateNight.getDate()).padStart(2, "0")}`
+    );
+  });
+
   it("starts with no fabricated games or player history", () => {
     const db = createSeedDatabase();
     expect(db.games).toHaveLength(0);

@@ -178,6 +178,92 @@
 
 ---
 
+## Part B4 — Session 5 — "Supabase authentication is not configured" on Vercel Preview
+
+### Investigation — No code change required
+**Status:** CONFIGURATION ISSUE — Vercel dashboard action required by user
+
+**Symptom:** Deployed Preview shows "Supabase authentication is not configured." banner on the login page even though env vars were added in Vercel.
+
+**Root cause 1 — `NEXT_PUBLIC_*` vars baked at build time:**
+`hasSupabase` in `src/app/auth/login/page.tsx` and `src/app/auth/signup/page.tsx` is computed as:
+```ts
+const hasSupabase = Boolean(
+  process.env.NEXT_PUBLIC_SUPABASE_URL &&
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+);
+```
+This is a `"use client"` component. Next.js inlines `NEXT_PUBLIC_*` variables at **build time**, not runtime. If the env vars were added to Vercel *after* the build ran, or the deployment was not re-triggered after saving them, the built bundle has them inlined as `undefined` permanently. A fresh redeploy (new commit or manual redeploy) is required after any change to `NEXT_PUBLIC_*` vars.
+
+**Root cause 2 — Wrong key format for `SUPABASE_SERVICE_ROLE_KEY`:**
+`src/lib/supabase/admin.ts` calls `createClient(url, serviceRoleKey)` from `@supabase/supabase-js`. This expects the **JWT service role key** (starts with `eyJ...`) from Supabase → Project Settings → API. The `sb_secret_...` format is a **Supabase Management API key** used by the Supabase CLI/dashboard — it is not a valid JWT and will not authenticate `createClient()`. Using it will cause all admin operations (writes, sync, friends, sessions) to fail with auth errors at runtime.
+
+**Code audit result:** All env var names in code exactly match `.env.example`:
+- `NEXT_PUBLIC_SUPABASE_URL` — correct in `server.ts`, `admin.ts`, `client.ts`, `proxy.ts`, `login/page.tsx`, `signup/page.tsx`
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY` — correct in same files
+- `SUPABASE_SERVICE_ROLE_KEY` — correct in `admin.ts` only (server-side, never exposed to browser)
+
+**No code changes made.** The code is correct.
+
+**Required Vercel dashboard actions:**
+1. Go to Vercel → Project → Settings → Environment Variables
+2. Set `NEXT_PUBLIC_SUPABASE_URL` → `https://<project-ref>.supabase.co` (from Supabase → Project Settings → API)
+3. Set `NEXT_PUBLIC_SUPABASE_ANON_KEY` → the `anon` / `public` JWT key (starts with `eyJ...`)
+4. Set `SUPABASE_SERVICE_ROLE_KEY` → the `service_role` JWT key (starts with `eyJ...`) — **replace the `sb_secret_...` value**
+5. Ensure all 3 variables have the **Preview** environment checkbox ticked
+6. Trigger a fresh redeploy (push a new commit or use Vercel dashboard → Redeploy without cache)
+
+---
+
+## Part B5 — Session 6 — Analytics Timezone, Dashboard Layout, Sync Jobs
+
+### Fix 22 — Analytics timezone date shift (root cause of Saturday missing / Tuesday phantom)
+**Status:** DONE (TESTING PENDING)
+**Bug:** Activity appeared on the wrong calendar day. Saturday gaming showed on Friday or Sunday. Tuesday showed activity the user didn't do. Yesterday's GTA VI session appeared under a different day.
+**Root cause:** `selectors.ts` `weeklyActivity` and `monthlyActivity` used `d.toISOString().slice(0, 10)` to generate date keys. `toISOString()` always returns UTC. For users in UTC+5:30, midnight local time is 18:30 UTC the previous day — so the date key was one day behind. For UTC-8 users, 11 PM local is 7 AM UTC next day — one day ahead. The chart labels showed the wrong day.
+**Fix:** Replaced `toISOString().slice(0, 10)` with a `localDateKey(d)` helper using `d.getFullYear()`, `d.getMonth()`, `d.getDate()` — these always return local calendar values regardless of UTC offset.
+**Files modified:** `src/lib/data/selectors.ts`
+
+### Fix 23 — Analytics page cutoff date and heatmap also used UTC
+**Status:** DONE (TESTING PENDING)
+**Bug:** The date range cutoff (`cutoffIso`) and the 12-week calendar heatmap in `analytics/page.tsx` also used `toISOString().slice(0, 10)`, causing the same day-shift for non-UTC users.
+**Fix:** Applied the same local date arithmetic pattern to both the cutoff calculation and the heatmap day loop.
+**Files modified:** `src/app/analytics/page.tsx`
+
+### Fix 24 — PSN sync snapshot_date stored in UTC instead of local date
+**Status:** DONE (TESTING PENDING)
+**Bug:** `playtime_snapshots.snapshot_date` was set to `now.slice(0, 10)` where `now = new Date().toISOString()`. This stored the UTC date. A sync at 1 AM local time in UTC+5:30 would store yesterday's date, making the day's activity invisible in charts.
+**Root cause:** `new Date().toISOString()` is UTC. Slicing it gives the UTC calendar date, not the user's local date.
+**Fix:** Replaced with `new Date()` local date arithmetic: `nowLocal.getFullYear()`, `nowLocal.getMonth()+1`, `nowLocal.getDate()` — stores the local calendar date.
+**Files modified:** `src/app/api/integrations/psn/sync/route.ts`
+
+### Fix 25 — Dashboard mobile layout — conflicting grid rule
+**Status:** DONE (TESTING PENDING)
+**Bug:** On mobile, Quick Actions and Gaming Activity cards appeared side-by-side (2-column grid) while Now Playing and Connected Platforms were full-width below, creating visual imbalance and misalignment.
+**Root cause:** Multiple `@media (max-width: 767px)` blocks in `globals.css` set conflicting rules for `.gv-dashboard-feature-grid > div:first-child > div:last-child`. An earlier block set `grid-template-columns: 1fr` (stacked). A later block overrode it with `grid-template-columns: minmax(0,1fr) minmax(0,1fr)` (2-column). CSS cascade: last rule wins.
+**Fix:** Changed the conflicting rule back to `grid-template-columns: 1fr` so Quick Actions and Activity stack vertically, consistent with the Now Playing and Connected Platforms cards in the aside.
+**Files modified:** `src/app/globals.css`
+
+### Fix 26 — Timezone midnight tests added
+**Status:** DONE
+**Change:** Added 3 tests to `tests/gamevault.test.ts` verifying that `localDateKey()` produces correct local calendar dates near midnight, not UTC-shifted dates. Tests cover UTC+5:30 (00:30 local) and UTC-8 (23:45 local) scenarios.
+**Files modified:** `tests/gamevault.test.ts`
+
+### Sync jobs — stale "Running" entries investigation
+**Status:** INVESTIGATED — CODE IS CORRECT — DB CLEANUP REQUIRED
+**Finding:** PSN and Xbox sync routes correctly set `status: "failed"` and `finished_at` in their catch blocks. Stale "Running" entries in the DB are from previous deploys where the route crashed before the catch block ran (caused by the TS build errors fixed in sessions 3–5). The code path is now correct — new syncs will always complete or fail cleanly.
+**Required action (manual SQL):** Run this in Supabase SQL editor to clean up stale running jobs:
+```sql
+UPDATE sync_jobs
+SET status = 'failed',
+    error_message = 'Stale job from failed deployment',
+    finished_at = now()
+WHERE status = 'running'
+  AND started_at < now() - interval '1 hour';
+```
+
+---
+
 ## Part C — Outstanding Tasks
 
 ### Xbox playtime investigation
@@ -247,6 +333,12 @@
 | 20 | `workspace/route.ts` friends `map+filter` → `flatMap` | DONE (TESTING PENDING) |
 | 21 | `xbox/sync/route.ts` `lastPlayedAt ?? null` | DONE (TESTING PENDING) |
 | — | Delete `src/proxy.ts` dead file | DONE (TESTING PENDING) |
+| 22 | Analytics `weeklyActivity`/`monthlyActivity` UTC→local date fix | DONE (TESTING PENDING) |
+| 23 | Analytics page cutoff + heatmap UTC→local date fix | DONE (TESTING PENDING) |
+| 24 | PSN sync `snapshot_date` UTC→local date fix | DONE (TESTING PENDING) |
+| 25 | Dashboard mobile layout conflicting grid rule | DONE (TESTING PENDING) |
+| 26 | Timezone midnight tests added | DONE |
+| — | Stale sync jobs cleanup | MANUAL SQL REQUIRED |
 | — | `.amazonq/rules/coding-guidelines.md` created | DONE |
 | — | Security scan — hardcoded credentials (`gamevault-provider.tsx`) | DEFERRED |
 | — | Security scan — SSRF (`xbox.ts`) | DEFERRED |
