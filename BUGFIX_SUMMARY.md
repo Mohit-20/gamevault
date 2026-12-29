@@ -169,11 +169,11 @@
 **Fix:** Replaced `.map(...).filter()` with `.flatMap()` — returns `[]` for missing profiles, `[f]` otherwise. TS infers `FriendProfileSummary[]` directly with no null intermediate.
 **Files modified:** `src/app/api/workspace/route.ts`
 
-### Fix 21 — `xbox/sync/route.ts` — `undefined` not assignable to `string` in Supabase update
+### Fix 21 — `xbox/sync/route.ts` — `gameId` typed as `string | undefined` at `gameIds.set`
 **Status:** DONE (TESTING PENDING)
-**Error:** `TS2345` — `string | undefined` not assignable to `string` at `last_played_at: syncedGame.lastPlayedAt ?? undefined`.
-**Root cause:** Supabase `.update()` column types require `string | null`, not `string | undefined`. The `?? undefined` fallback produces the wrong type.
-**Fix:** Changed `?? undefined` to `?? null`.
+**Error:** `TS2345` — `string | undefined` not assignable to `string` at `gameIds.set(externalId, gameId)` (Vercel line 220).
+**Root cause:** `gameId` is declared as `let gameId = externalRecord?.game_id as string | undefined`. TypeScript's flow analysis doesn't narrow it to `string` after the nested `if (!gameId)` blocks that create a new game, because the assignments happen inside conditional branches.
+**Fix:** Added `if (!gameId) throw new Error(...)` guard immediately before `gameIds.set` to narrow the type to `string`.
 **Files modified:** `src/app/api/integrations/xbox/sync/route.ts`
 
 ---

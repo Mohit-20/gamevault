@@ -217,6 +217,8 @@ export async function POST() {
 
       if (externalSaveError) throw externalSaveError;
 
+      if (!gameId) throw new Error(`Could not resolve game ID for ${syncedGame.name}.`);
+
       gameIds.set(externalId, gameId);
 
       // Find the user's platform-specific library record.
