@@ -41,11 +41,13 @@ export default function SettingsPage() {
   const [npsso, setNpsso] = React.useState("");
   const [connectingPsn, setConnectingPsn] = React.useState(false);
   const [syncingPsn, setSyncingPsn] = React.useState(false);
+  const [psnProgress, setPsnProgress] = React.useState<string | null>(null);
 
   const [xboxGamertag, setXboxGamertag] = React.useState("");
   const [openXblKey, setOpenXblKey] = React.useState("");
   const [connectingXbox, setConnectingXbox] = React.useState(false);
   const [syncingXbox, setSyncingXbox] = React.useState(false);
+  const [xboxProgress, setXboxProgress] = React.useState<string | null>(null);
 
   // CSV importer
   const [csvText, setCsvText] = React.useState(
@@ -137,28 +139,99 @@ export default function SettingsPage() {
     }
   };
 
+  const runBatchedSync = async (
+    platform: "psn" | "xbox",
+    setProgress: (msg: string | null) => void
+  ) => {
+    const label = platform === "psn" ? "PSN" : "Xbox";
+    const endpoint = `/api/integrations/${platform}/sync`;
+    const tz = getBrowserTimeZone();
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (tz) headers["x-user-timezone"] = tz;
+
+    setProgress(`Syncing ${label} games...`);
+    const phase1Res = await fetch(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ phase: "games" }),
+    });
+    const phase1 = (await phase1Res.json().catch(() => ({}))) as {
+      error?: string;
+      hasMore?: boolean;
+      job?: { id?: string; status?: string; error_message?: string; errorMessage?: string };
+      titles?: Array<Record<string, unknown>>;
+      batchSize?: number;
+      warnings?: string[];
+    };
+
+    if (!phase1Res.ok) {
+      toast(
+        phase1.error ??
+          phase1.job?.error_message ??
+          phase1.job?.errorMessage ??
+          `${label} sync failed.`,
+        "error"
+      );
+      await refresh();
+      return;
+    }
+
+    const titles = phase1.titles ?? [];
+    const jobId = phase1.job?.id;
+    const batchSize = phase1.batchSize ?? (platform === "psn" ? 4 : 5);
+    let warningsCount = phase1.warnings?.length ?? 0;
+    let finalStatus = phase1.job?.status ?? "succeeded";
+
+    if (phase1.hasMore && jobId && titles.length > 0) {
+      for (let i = 0; i < titles.length; i += batchSize) {
+        const batch = titles.slice(i, i + batchSize);
+        const isFinal = i + batchSize >= titles.length;
+        setProgress(
+          `Syncing ${label} achievements (${Math.min(i + batch.length, titles.length)} / ${titles.length})...`
+        );
+        const batchRes = await fetch(endpoint, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            phase: "achievements",
+            jobId,
+            batch,
+            isFinal,
+            warningsCount,
+          }),
+        });
+        const batchJson = (await batchRes.json().catch(() => ({}))) as {
+          error?: string;
+          job?: { status?: string };
+          batchWarnings?: string[];
+          rateLimited?: boolean;
+          stopped?: boolean;
+        };
+        warningsCount += batchJson.batchWarnings?.length ?? 0;
+        if (!batchRes.ok || batchJson.rateLimited || batchJson.stopped) {
+          finalStatus = batchJson.job?.status ?? (batchJson.rateLimited ? "partial" : "failed");
+          if (batchJson.error) {
+            toast(`${label} sync paused: ${batchJson.error}`, "error");
+          }
+          await refresh();
+          return;
+        }
+        if (isFinal) {
+          finalStatus = batchJson.job?.status ?? (warningsCount > 0 ? "partial" : "succeeded");
+        }
+      }
+    }
+
+    toast(`${label} sync finished (${finalStatus}).`, "success");
+    await refresh();
+  };
+
   const syncPsn = async () => {
     setSyncingPsn(true);
     try {
-      const tz = getBrowserTimeZone();
-      const res = await fetch("/api/integrations/psn/sync", {
-        method: "POST",
-        headers: tz ? { "x-user-timezone": tz } : undefined,
-      });
-      const json = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        job?: { status?: string; errorMessage?: string; error_message?: string };
-      };
-      if (!res.ok) {
-        toast(
-          json.error ?? json.job?.error_message ?? json.job?.errorMessage ?? "PSN sync failed.",
-          "error"
-        );
-      } else {
-        toast(`PSN sync finished (${json.job?.status ?? "done"}).`, "success");
-      }
-      await refresh();
+      await runBatchedSync("psn", setPsnProgress);
     } finally {
+      setPsnProgress(null);
       setSyncingPsn(false);
     }
   };
@@ -197,25 +270,9 @@ export default function SettingsPage() {
   const syncXbox = async () => {
     setSyncingXbox(true);
     try {
-      const tz = getBrowserTimeZone();
-      const res = await fetch("/api/integrations/xbox/sync", {
-        method: "POST",
-        headers: tz ? { "x-user-timezone": tz } : undefined,
-      });
-      const json = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        job?: { status?: string; errorMessage?: string; error_message?: string };
-      };
-      if (!res.ok) {
-        toast(
-          json.error ?? json.job?.error_message ?? json.job?.errorMessage ?? "Xbox sync failed.",
-          "error"
-        );
-      } else {
-        toast(`Xbox sync finished (${json.job?.status ?? "done"}).`, "success");
-      }
-      await refresh();
+      await runBatchedSync("xbox", setXboxProgress);
     } finally {
+      setXboxProgress(null);
       setSyncingXbox(false);
     }
   };
@@ -389,7 +446,7 @@ export default function SettingsPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" onClick={() => void syncPsn()} disabled={syncingPsn}>
                 <RefreshCw className={cn("h-3.5 w-3.5", syncingPsn && "animate-spin")} />
-                {syncingPsn ? "Syncing..." : "Sync PSN now"}
+                {syncingPsn ? (psnProgress ?? "Syncing...") : "Sync PSN now"}
               </Button>
               <Button size="sm" variant="outline" onClick={() => void disconnectPsn()}>
                 Disconnect & revoke
@@ -442,7 +499,7 @@ export default function SettingsPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" onClick={() => void syncXbox()} disabled={syncingXbox}>
                 <RefreshCw className={cn("h-3.5 w-3.5", syncingXbox && "animate-spin")} />
-                {syncingXbox ? "Syncing..." : "Sync Xbox now"}
+                {syncingXbox ? (xboxProgress ?? "Syncing...") : "Sync Xbox now"}
               </Button>
               <Button size="sm" variant="outline" onClick={() => void disconnectXbox()}>
                 Disconnect

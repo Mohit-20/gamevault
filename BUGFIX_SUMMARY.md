@@ -3,9 +3,9 @@
 **Original fix date:** 2026-12-29
 **Follow-up fix date:** 2026-12-29
 **Branch:** `gamevault-bugfix`
-**Total fixes applied:** 37 (sessions 1–7)
+**Total fixes applied:** 39 (sessions 1–8)
 **Runtime tested:** No — Node.js/npm/`node_modules` and live Supabase/PSN/OpenXBL credentials are unavailable in this environment. All code fixes are marked `FIXED — TESTING PENDING` and require `npm run typecheck`, `npm test`, `npm run build`, and live verification.
-**Last updated:** Session 7 — full audit and completion of interrupted bug fixes (analytics aggregation/timezone, sync job lifecycle, mobile responsiveness & drawer nav, CSV import, account reset, friends PostgREST join & leaderboard stats, Next.js 16 `proxy.ts`, login `?next=` validation, `0003` view security).
+**Last updated:** Session 8 — fixed dashboard 2-row card alignment, 1,000-row PostgREST truncation bug on PSN trophies/Xbox achievements (971 + 29 = 1,000!), rebuilt PSN & Xbox sync into 2-phase batched sync with bulk chunked upserts & error classification, and documented Daily Playtime Tracking as `FUTURE FEATURE — NOT IMPLEMENTED`.
 
 ---
 
@@ -366,6 +366,61 @@ All prior claims were audited directly against source code. Items below use the 
 
 ---
 
+## Part B7 — Session 8 — Latest Testing Bugs & Future Daily Tracking
+
+### Fix 36 — Dashboard 2-row card grid alignment
+**Status:** `FIXED — TESTING PENDING`
+**Bug:** Continue Playing and the right-side Now Playing / Connected Platforms panels did not align on shared horizontal datums, and Quick Actions / Gaming Activity cards had inconsistent heights because the section used a single 2-column flex/stack layout with `align-items: start` and unstretched child cards.
+**Fix:**
+- Restructured the dashboard feature section in `src/app/page.tsx` into two aligned CSS Grid rows (`xl:grid-cols-[minmax(0,1.8fr)_minmax(300px,0.9fr)] items-stretch`):
+  - **Row 1:** Continue Playing (3 equal-height cards) + Now Playing (aligned with header spacer, `h-full flex-col justify-between`).
+  - **Row 2:** Quick Actions + Gaming Activity (`grid-cols-1 md:grid-cols-2 items-stretch`, equal heights) + Connected Platforms (`h-full flex-col justify-between`).
+- Added `items-stretch` and `h-full flex-col` on the Chart + Most Played and Achievements + Data Integrity rows.
+- Added matching responsive grid rules in `src/app/globals.css` with consistent artwork bounds (`min-height` / `max-height`) and zero hardcoded offsets.
+**Files modified:** `src/app/page.tsx`, `src/app/globals.css`.
+
+### Fix 37 — PlayStation trophies & Xbox achievements truncated at 1,000 rows
+**Status:** `FIXED — TESTING PENDING`
+**Bug:** User observed **971 PSN trophies (163 earned, 0 platinum, 9 gold, 43 silver, 111 bronze)** + **29 Xbox achievements (2 unlocked, 27 remaining, 45G / 605G)** = **exactly 1,000 rows**.
+**Root cause:** Supabase PostgREST defaults `max_rows = 1000`. Both `src/app/api/workspace/route.ts` and `src/app/api/export/route.ts` ran single unpaginated `.select()` queries on `achievements` and `user_achievements`, silently truncating every row after #1,000 and producing incomplete, arbitrary trophy/achievement counts (and hiding Platinums and remaining Xbox titles).
+**Fix:**
+- Created `src/lib/supabase/paginate.ts` with `fetchAllPages()` paging in deterministic `.order("id", { ascending: true }).range(from, to)` batches of 1,000.
+- Updated `src/app/api/workspace/route.ts` and `src/app/api/export/route.ts` to load all pages of `achievements` and `user_achievements`.
+- Persisted authoritative PSN `earnedTrophies` summary (from Sony's `getUserTrophyProfileSummary`) and Xbox `gamerscore`/`gamerscoreTotal` in `connected_accounts.metadata` without mixing incompatible scoring systems or fabricating achievement counts from Gamerscore.
+- Updated `src/app/achievements/page.tsx` to guard `Math.max(0, total - unlocked)`, show `—` instead of `0%` when total is 0, and display an honest disclosure when the platform profile summary differs from the detailed synced rows.
+**Files modified:** `src/lib/supabase/paginate.ts` (created), `src/app/api/workspace/route.ts`, `src/app/api/export/route.ts`, `src/app/achievements/page.tsx`.
+
+### Fix 38 — Resilient 2-phase batched PSN & Xbox sync with bulk upserts
+**Status:** `FIXED — TESTING PENDING`
+**Bug:** Latest syncs showed `Failed, 0 processed` with `"Sync job timed out or was interrupted before completion. Please run a new sync."`.
+**Root cause:** Both sync routes executed ALL upstream API calls (sequential per-game Sony calls; 122+ OpenXBL calls for 61 titles) AND hundreds/thousands of single-row Supabase `upsert` loops inside a single HTTP request. Serverless execution killed the function before `items_processed` was ever saved, leaving `sync_jobs` stuck at `running` / `0 processed` until `recoverStaleSyncJobs()` marked them failed 5 minutes later.
+**Fix:**
+- Added `classifySyncError()` (`auth` / `rate_limit` / `timeout` / `api` / `unknown`), `chunkArray()`, and `dedupeByKey()` in `src/lib/sync/jobs.ts`.
+- Added fast split helpers in `src/lib/integrations/psn.ts` (`authenticatePsn`, `fetchPsnGamesAndSummary`, `fetchPsnTrophiesBatch`) and `src/lib/integrations/xbox.ts` (`fetchXboxTitlesOnly`, `fetchXboxDetailsBatch`).
+- Rewrote `src/app/api/integrations/psn/sync/route.ts` and `src/app/api/integrations/xbox/sync/route.ts` into a **2-phase resumable architecture**:
+  - **Phase 1 (`phase: "games"`, default):** Fast game/playtime/summary sync committed to Supabase immediately (zero lost games if a later batch fails). Preserves existing valid playtime and `last_played_at`.
+  - **Phase 2 (`phase: "achievements"`):** Verifies `jobId` + `userGameId` ownership, fetches a small concurrent batch (4 PSN titles / 5 Xbox titles per request), **bulk-upserts `achievements` and `user_achievements` in chunks of 200** (deduped), records forward-only Xbox playtime deltas, preserves `partial` when playtime is unavailable or rate-limited (429), and updates the exact job record with terminal status and classified error details.
+- Updated `src/app/settings/page.tsx` with `runBatchedSync()` driving Phase 1 → Phase 2 automatically with live progress (`"Syncing Xbox achievements (10 / 61)..."`).
+**Files modified:** `src/lib/sync/jobs.ts`, `src/lib/integrations/psn.ts`, `src/lib/integrations/xbox.ts`, `src/app/api/integrations/psn/sync/route.ts`, `src/app/api/integrations/xbox/sync/route.ts`, `src/app/settings/page.tsx`.
+
+### Fix 39 — Unit tests for pagination, bulk chunking, dedupe, and sync error classification
+**Status:** `FIXED — TESTING PENDING`
+**Change:** Added unit tests to `tests/gamevault.test.ts` covering `fetchAllPages()` (1,250-row multi-page read), `chunkArray()`, `dedupeByKey()`, and `classifySyncError()`. Not executed (Node/npm unavailable).
+**Files modified:** `tests/gamevault.test.ts`.
+
+### Daily Playtime Tracking System (Proposed Future Architecture)
+**Status:** `FUTURE FEATURE — NOT IMPLEMENTED`
+**Current behaviour preserved:** The honest disclosure banner on `/analytics` remains unchanged (*"Your library holds Xh total playtime, while Yh is attributed to specific calendar days..."*). Cumulative platform totals are never fabricated or spread across past dates.
+**Proposed future design:**
+- Store daily playtime observations in Supabase (`playtime_snapshots` / dedicated observations table).
+- Capture cumulative platform playtime totals on every successful sync.
+- Diff new cumulative totals against the previous observation to compute incremental deltas.
+- Attribute observed deltas strictly to the observation/sync date (using user's IANA timezone), never inventing historical daily activity.
+- Combine platform observations with tracked `play_sessions` without double-counting.
+- Support daily, weekly, monthly, and yearly analytics rollups.
+
+---
+
 ## Part C — Outstanding Tasks
 
 ### Xbox playtime investigation
@@ -457,6 +512,11 @@ All prior claims were audited directly against source code. Items below use the 
 | 33 | Friends PostgREST join fix, `friendshipId` fix, leaderboard stats, `0003` view `security_invoker` | `FIXED — TESTING PENDING` |
 | 34 | Login `next` open-redirect validation & 401-only root redirect | `FIXED — TESTING PENDING` |
 | 35 | Real unit tests for timezone, double-counting, and `getSafeNextPath` | `FIXED — TESTING PENDING` |
+| 36 | Dashboard 2-row grid alignment (Continue Playing/Now Playing, Quick Actions/Activity/Platforms) | `FIXED — TESTING PENDING` |
+| 37 | PostgREST 1,000-row pagination fix for `achievements`/`user_achievements` + profile mismatch notice | `FIXED — TESTING PENDING` |
+| 38 | Resilient 2-phase batched PSN & Xbox sync with bulk upserts & error classification | `FIXED — TESTING PENDING` |
+| 39 | Unit tests for `fetchAllPages`, `chunkArray`, `dedupeByKey`, `classifySyncError` | `FIXED — TESTING PENDING` |
+| — | Daily playtime tracking system (observations/deltas/yearly rollups) | `FUTURE FEATURE — NOT IMPLEMENTED` |
 | — | Stale sync jobs cleanup (auto-recovered on sync/workspace load; manual SQL still optional) | `FIXED — TESTING PENDING` |
 | — | `.amazonq/rules/coding-guidelines.md` created | DONE |
 | — | Security scan — hardcoded credentials (`gamevault-provider.tsx`) | NOT REPRODUCED IN AUDIT |

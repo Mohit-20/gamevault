@@ -35,6 +35,25 @@ export default function AchievementsPage() {
   const gameById = new Map(data.games.map((g) => [g.id, g]));
   const { psTrophies, xboxStats } = data.summary;
 
+  // Authoritative profile-level summaries captured during sync (never mixed
+  // into row counts or fabricated into individual achievements).
+  const psAccount = data.connectedAccounts.find((a) => a.platformSlug === "psn");
+  const xboxAccount = data.connectedAccounts.find((a) => a.platformSlug === "xbox");
+  const psMetaEarned = psAccount?.metadata?.earnedTrophies as
+    | { bronze?: number; silver?: number; gold?: number; platinum?: number }
+    | undefined;
+  const psProfileTotal = psMetaEarned
+    ? (psMetaEarned.bronze ?? 0) +
+      (psMetaEarned.silver ?? 0) +
+      (psMetaEarned.gold ?? 0) +
+      (psMetaEarned.platinum ?? 0)
+    : null;
+  const xboxProfileGamerscore =
+    typeof xboxAccount?.metadata?.gamerscore === "number"
+      ? (xboxAccount.metadata.gamerscore as number)
+      : null;
+  const xboxRemaining = Math.max(0, xboxStats.total - xboxStats.unlocked);
+
   const filtered = data.achievements
     .filter((a) => {
       if (tab !== "unified" && a.platformSlug !== tab) return false;
@@ -100,17 +119,24 @@ export default function AchievementsPage() {
             <div className="flex justify-between text-xs">
               <span className="text-[var(--text-secondary)]">Overall completion</span>
               <span className="font-mono font-semibold tabular-nums">
-                {Math.round((psTrophies.total / Math.max(1, psTrophies.available)) * 100)}%
+                {psTrophies.available > 0
+                  ? `${Math.round((psTrophies.total / psTrophies.available) * 100)}%`
+                  : "—"}
               </span>
             </div>
             <div className="h-2 rounded-full bg-[var(--surface-subtle)] overflow-hidden">
               <div
                 className="h-full rounded-full bg-[#0052CC]"
                 style={{
-                  width: `${Math.round((psTrophies.total / Math.max(1, psTrophies.available)) * 100)}%`,
+                  width: `${psTrophies.available > 0 ? Math.round((psTrophies.total / psTrophies.available) * 100) : 0}%`,
                 }}
               />
             </div>
+            {psProfileTotal !== null && psProfileTotal !== psTrophies.total && (
+              <p className="pt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                PSN profile summary reports {psProfileTotal.toLocaleString()} earned trophies; {psTrophies.total.toLocaleString()} are synced in detail. Run a PSN sync in Settings to refresh missing titles.
+              </p>
+            )}
           </div>
         </Card>
 
@@ -142,7 +168,7 @@ export default function AchievementsPage() {
             </div>
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/60 py-2.5">
               <p className="font-mono text-xl font-bold tabular-nums">
-                {xboxStats.total - xboxStats.unlocked}
+                {xboxRemaining}
               </p>
               <p className="text-[11px] font-medium text-[var(--text-muted)]">
                 Remaining
@@ -153,17 +179,25 @@ export default function AchievementsPage() {
             <div className="flex justify-between text-xs">
               <span className="text-[var(--text-secondary)]">Overall completion</span>
               <span className="font-mono font-semibold tabular-nums">
-                {Math.round((xboxStats.unlocked / Math.max(1, xboxStats.total)) * 100)}%
+                {xboxStats.total > 0
+                  ? `${Math.round((xboxStats.unlocked / xboxStats.total) * 100)}%`
+                  : "—"}
               </span>
             </div>
             <div className="h-2 rounded-full bg-[var(--surface-subtle)] overflow-hidden">
               <div
                 className="h-full rounded-full bg-[#107C41]"
                 style={{
-                  width: `${Math.round((xboxStats.unlocked / Math.max(1, xboxStats.total)) * 100)}%`,
+                  width: `${xboxStats.total > 0 ? Math.round((xboxStats.unlocked / xboxStats.total) * 100) : 0}%`,
                 }}
               />
             </div>
+            {xboxProfileGamerscore !== null &&
+              xboxProfileGamerscore !== xboxStats.gamerscoreEarned && (
+                <p className="pt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                  Xbox profile summary reports {xboxProfileGamerscore.toLocaleString()}G earned; {xboxStats.gamerscoreEarned.toLocaleString()}G ({xboxStats.unlocked} achievements) are synced in detail. Run an Xbox sync in Settings to fetch remaining titles.
+                </p>
+              )}
           </div>
         </Card>
       </div>

@@ -12,6 +12,7 @@ import { recoverStaleSyncJobs } from "@/lib/sync/jobs";
 import { getEnvMode, localMonthKey } from "@/lib/utils";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { fetchAllPages } from "@/lib/supabase/paginate";
 import type {
   Achievement,
   FriendProfileSummary,
@@ -131,8 +132,11 @@ export async function GET() {
     const admin = createSupabaseAdminClient();
     await recoverStaleSyncJobs(admin, user.id);
 
-    // Load achievements from Supabase instead of the local JSON store.
+    // Load achievements and user_achievements across ALL PostgREST pages.
+    // Supabase defaults max_rows = 1000, which previously truncated combined
+    // PSN + Xbox achievements right at 1,000 rows (e.g. 971 PSN + 29 Xbox).
     const gameIds = (gamesResult.data ?? []).map((game) => game.id);
+    const gameIdSet = new Set(gameIds);
 
     const [
       achievementsResult,
@@ -145,20 +149,30 @@ export async function GET() {
       notificationsResult,
     ] = await Promise.all([
       gameIds.length > 0
-        ? supabase
-            .from("achievements")
-            .select(
-              "id, game_id, platform_slug, external_id, trophy_group_id, title, description, icon_url, trophy_tier, gamerscore, rarity_percent, is_hidden"
-            )
-            .in("game_id", gameIds)
+        ? fetchAllPages((from, to) =>
+            supabase
+              .from("achievements")
+              .select(
+                "id, game_id, platform_slug, external_id, trophy_group_id, title, description, icon_url, trophy_tier, gamerscore, rarity_percent, is_hidden"
+              )
+              .order("id", { ascending: true })
+              .range(from, to)
+          ).then((res) => ({
+            data: res.data.filter((row) => gameIdSet.has(row.game_id)),
+            error: res.error,
+          }))
         : Promise.resolve({ data: [], error: null }),
 
-      supabase
-        .from("user_achievements")
-        .select(
-          "id, user_id, achievement_id, user_game_id, unlocked, unlocked_at, progress_percent, source"
-        )
-        .eq("user_id", user.id),
+      fetchAllPages((from, to) =>
+        supabase
+          .from("user_achievements")
+          .select(
+            "id, user_id, achievement_id, user_game_id, unlocked, unlocked_at, progress_percent, source"
+          )
+          .eq("user_id", user.id)
+          .order("id", { ascending: true })
+          .range(from, to)
+      ),
 
       supabase
         .from("play_sessions")

@@ -24,6 +24,8 @@ import {
 } from "@/lib/data/selectors";
 import { createSeedDatabase } from "@/lib/data/seed";
 import { createSyncJobRecord, executeIsolatedSync } from "@/lib/sync/engine";
+import { chunkArray, classifySyncError, dedupeByKey } from "@/lib/sync/jobs";
+import { fetchAllPages } from "@/lib/supabase/paginate";
 
 describe("Playtime & Duration Formatting", () => {
   it("parses Sony PSN ISO-8601 durations accurately", () => {
@@ -295,5 +297,41 @@ describe("Synchronization Engine Isolation", () => {
     expect(finished.status).toBe("partial");
     expect(finished.itemsCreated).toBe(2);
     expect(logs.some((l) => l.level === "warn")).toBe(true);
+  });
+
+  it("classifies sync errors into auth, rate_limit, timeout, and api", () => {
+    expect(classifySyncError(new Error("OpenXBL API key was rejected (401)")).kind).toBe("auth");
+    expect(classifySyncError(new Error("Sony NPSSO expired")).kind).toBe("auth");
+    expect(classifySyncError(new Error("OpenXBL rate limit reached (429)")).kind).toBe("rate_limit");
+    expect(classifySyncError(new Error("Request timed out")).kind).toBe("timeout");
+    expect(classifySyncError(new Error("OpenXBL request failed with status 502")).kind).toBe("api");
+  });
+
+  it("chunks and deduplicates bulk upsert payloads safely", () => {
+    expect(chunkArray([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
+    expect(
+      dedupeByKey(
+        [
+          { id: "a", v: 1 },
+          { id: "b", v: 2 },
+          { id: "a", v: 3 },
+        ],
+        (x) => x.id
+      )
+    ).toEqual([
+      { id: "a", v: 3 },
+      { id: "b", v: 2 },
+    ]);
+  });
+
+  it("paginates past Supabase PostgREST 1,000-row limit", async () => {
+    const dataset = Array.from({ length: 1250 }, (_, i) => ({ id: i }));
+    const res = await fetchAllPages(async (from, to) => ({
+      data: dataset.slice(from, to + 1),
+      error: null,
+    }));
+    expect(res.error).toBeNull();
+    expect(res.truncated).toBe(false);
+    expect(res.data).toHaveLength(1250);
   });
 });

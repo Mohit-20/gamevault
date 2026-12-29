@@ -1601,3 +1601,103 @@ body,
     font-size: 9px;
   }
 }
+
+/* ============================================================================
+   Dashboard 2-Row Grid Alignment (Desktop / Tablet / Mobile)
+   Ensures Continue Playing aligns with Now Playing, and Quick Actions +
+   Gaming Activity align with Connected Platforms on shared row datums.
+   ============================================================================ */
+.gv-dashboard-feature-rows,
+.gv-dashboard-feature-row,
+.gv-dashboard-feature-row-secondary,
+.gv-dashboard-action-pair {
+  min-width: 0;
+}
+
+.gv-dashboard-feature-row > div,
+.gv-dashboard-feature-row-secondary > * {
+  min-width: 0;
+}
+
+.gv-row-header-spacer {
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.gv-dashboard .gv-feature-game {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.gv-dashboard .gv-feature-game-art {
+  flex: 1 0 auto;
+  min-height: 185px;
+  max-height: 240px;
+}
+
+.gv-dashboard .gv-quick-actions-card,
+.gv-dashboard .gv-activity-card,
+.gv-dashboard .gv-session-card,
+.gv-dashboard .gv-platform-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+}
+
+.gv-dashboard .gv-quick-action {
+  min-height: 80px;
+}
+
+.gv-dashboard .gv-week-bars {
+  height: 92px;
+}
+
+.gv-dashboard .gv-week-bar-track {
+  height: 70px;
+}
+
+@media (max-width: 1279px) {
+  .gv-dashboard .gv-feature-game-art {
+    min-height: 170px;
+    max-height: 210px;
+  }
+}
+
+@media (max-width: 767px) {
+  .gv-dashboard-feature-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .gv-dashboard-feature-row,
+  .gv-dashboard-feature-row-secondary {
+    gap: 14px;
+  }
+
+  .gv-dashboard-action-pair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .gv-dashboard .gv-feature-game-art {
+    min-height: 168px;
+    max-height: 168px;
+    height: 168px;
+  }
+
+  .gv-dashboard .gv-quick-action {
+    min-height: 72px;
+  }
+
+  .gv-dashboard .gv-week-bars {
+    height: 78px;
+  }
+
+  .gv-dashboard .gv-week-bar-track {
+    height: 56px;
+  }
+}

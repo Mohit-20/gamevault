@@ -56,11 +56,19 @@ export interface PsnSyncedAchievement {
   unlockedAt: string | null;
 }
 
+export interface PsnEarnedTrophySummary {
+  bronze: number;
+  silver: number;
+  gold: number;
+  platinum: number;
+}
+
 export interface PsnSyncPayload {
   onlineId: string;
   accountId: string;
   avatarUrl: string | null;
   trophyLevel: number | null;
+  earnedTrophies: PsnEarnedTrophySummary | null;
   games: PsnSyncedGame[];
   achievements: PsnSyncedAchievement[];
   warnings: string[];
@@ -85,6 +93,7 @@ export async function verifyAndAuthenticatePsn(
   accountId: string;
   avatarUrl: string | null;
   trophyLevel: number | null;
+  earnedTrophies?: PsnEarnedTrophySummary | null;
   refreshToken?: string;
 }> {
   const accessCode = await withRetry(
@@ -107,11 +116,20 @@ export async function verifyAndAuthenticatePsn(
     null;
 
   let trophyLevel: number | null = null;
+  let earnedTrophies: PsnEarnedTrophySummary | null = null;
 
   try {
     const summary = await getUserTrophyProfileSummary(auth, "me");
     const lvl = Number(summary.trophyLevel);
     trophyLevel = Number.isFinite(lvl) ? lvl : null;
+    if (summary.earnedTrophies) {
+      earnedTrophies = {
+        bronze: Number(summary.earnedTrophies.bronze ?? 0),
+        silver: Number(summary.earnedTrophies.silver ?? 0),
+        gold: Number(summary.earnedTrophies.gold ?? 0),
+        platinum: Number(summary.earnedTrophies.platinum ?? 0),
+      };
+    }
   } catch {
     // Trophy summary may be hidden by PSN privacy settings.
   }
@@ -121,8 +139,233 @@ export async function verifyAndAuthenticatePsn(
     accountId: profile.accountId,
     avatarUrl,
     trophyLevel,
+    earnedTrophies,
     refreshToken: tokens.refreshToken,
   };
+}
+
+/** Authenticates using refresh token (with NPSSO fallback). */
+export async function authenticatePsn(creds: PsnStoredCredentials): Promise<{
+  accessToken: string;
+  refreshToken?: string;
+  expiresIn: number;
+}> {
+  if (creds.refreshToken) {
+    try {
+      const refreshed = await exchangeRefreshTokenForAuthTokens(creds.refreshToken);
+      return {
+        accessToken: refreshed.accessToken,
+        refreshToken: refreshed.refreshToken ?? creds.refreshToken,
+        expiresIn: refreshed.expiresIn,
+      };
+    } catch {
+      // Fall through to NPSSO exchange.
+    }
+  }
+  const accessCode = await withRetry(
+    () => exchangeNpssoForAccessCode(creds.npsso),
+    { retries: 1, baseDelayMs: 400 }
+  );
+  const tokens = await exchangeAccessCodeForAuthTokens(accessCode);
+  return {
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    expiresIn: tokens.expiresIn,
+  };
+}
+
+/** Fast Phase 1 PSN fetch: profile, authoritative trophy summary, and games list only. */
+export async function fetchPsnGamesAndSummary(
+  creds: PsnStoredCredentials
+): Promise<Omit<PsnSyncPayload, "achievements">> {
+  if (!creds.onlineId) {
+    throw new Error(
+      "PSN Online ID is missing from stored credentials. Please reconnect your PlayStation account."
+    );
+  }
+
+  const warnings: string[] = [];
+  const tokens = await authenticatePsn(creds);
+  const auth = { accessToken: tokens.accessToken };
+
+  const { profile } = await getProfileFromUserName(auth, creds.onlineId);
+  const onlineId = profile.onlineId;
+  const accountId = profile.accountId;
+  const avatarUrl =
+    profile.avatarUrls?.find((a) => a.size === "l")?.avatarUrl ??
+    profile.avatarUrls?.[0]?.avatarUrl ??
+    null;
+
+  let trophyLevel: number | null = null;
+  let earnedTrophies: PsnEarnedTrophySummary | null = null;
+
+  try {
+    const summary = await getUserTrophyProfileSummary(auth, "me");
+    const lvl = Number(summary.trophyLevel);
+    trophyLevel = Number.isFinite(lvl) ? lvl : null;
+    if (summary.earnedTrophies) {
+      earnedTrophies = {
+        bronze: Number(summary.earnedTrophies.bronze ?? 0),
+        silver: Number(summary.earnedTrophies.silver ?? 0),
+        gold: Number(summary.earnedTrophies.gold ?? 0),
+        platinum: Number(summary.earnedTrophies.platinum ?? 0),
+      };
+    }
+  } catch {
+    warnings.push(
+      "Trophy summary could not be retrieved (check PSN privacy settings)."
+    );
+  }
+
+  const gameMap = new Map<string, PsnSyncedGame>();
+
+  const [playedRes, titlesRes] = await Promise.allSettled([
+    withRetry(
+      () => getUserPlayedGames(auth, "me", { limit: 100, offset: 0 }),
+      { retries: 1, baseDelayMs: 500 }
+    ),
+    withRetry(
+      () => getUserTitles(auth, "me", { limit: 200 }),
+      { retries: 1, baseDelayMs: 500 }
+    ),
+  ]);
+
+  if (playedRes.status === "fulfilled") {
+    for (const item of playedRes.value.titles ?? []) {
+      const platformSlug: "ps5" | "ps4" =
+        String(item.category).toLowerCase().includes("ps5") ? "ps5" : "ps4";
+      const key = `${platformSlug}:${item.name.toLowerCase().trim()}`;
+      gameMap.set(key, {
+        titleId: String(item.titleId ?? key),
+        name: item.name,
+        platformSlug,
+        playtimeMinutes: parseIsoDurationToMinutes(item.playDuration),
+        lastPlayedAt: item.lastPlayedDateTime ?? null,
+        playCount: item.playCount ?? null,
+        coverUrl: item.imageUrl ?? null,
+        trophyProgressPercent: null,
+        earnedTrophies: null,
+      });
+    }
+  } else {
+    warnings.push(
+      "Played games & playtime endpoint failed or is restricted by privacy settings."
+    );
+  }
+
+  if (titlesRes.status === "fulfilled") {
+    for (const t of titlesRes.value.trophyTitles ?? []) {
+      const platformSlug: "ps5" | "ps4" = String(t.trophyTitlePlatform)
+        .toUpperCase()
+        .includes("PS5")
+        ? "ps5"
+        : "ps4";
+      const key = `${platformSlug}:${t.trophyTitleName.toLowerCase().trim()}`;
+      const existing = gameMap.get(key);
+      if (existing) {
+        existing.titleId = t.npCommunicationId;
+        existing.trophyProgressPercent = t.progress;
+        existing.earnedTrophies = t.earnedTrophies;
+        if (!existing.coverUrl && t.trophyTitleIconUrl) {
+          existing.coverUrl = t.trophyTitleIconUrl;
+        }
+      } else {
+        gameMap.set(key, {
+          titleId: t.npCommunicationId,
+          name: t.trophyTitleName,
+          platformSlug,
+          playtimeMinutes: 0,
+          lastPlayedAt: t.lastUpdatedDateTime ?? null,
+          playCount: null,
+          coverUrl: t.trophyTitleIconUrl ?? null,
+          trophyProgressPercent: t.progress,
+          earnedTrophies: t.earnedTrophies,
+        });
+      }
+    }
+  } else {
+    warnings.push("Trophy titles could not be synced from PlayStation Network.");
+  }
+
+  return {
+    onlineId,
+    accountId,
+    avatarUrl,
+    trophyLevel,
+    earnedTrophies,
+    games: Array.from(gameMap.values()),
+    warnings,
+    refreshedTokens: tokens,
+  };
+}
+
+/** Phase 2 PSN fetch: trophy details for a small batch of games concurrently. */
+export async function fetchPsnTrophiesBatch(
+  creds: PsnStoredCredentials,
+  titles: Array<{ titleId: string; name: string; platformSlug: "ps5" | "ps4" }>
+): Promise<{
+  achievements: PsnSyncedAchievement[];
+  warnings: string[];
+  refreshedTokens: { accessToken: string; refreshToken?: string; expiresIn: number };
+}> {
+  const tokens = await authenticatePsn(creds);
+  const auth = { accessToken: tokens.accessToken };
+  const achievements: PsnSyncedAchievement[] = [];
+  const warnings: string[] = [];
+
+  await Promise.all(
+    titles.map(async (game) => {
+      const npServiceName = game.platformSlug === "ps4" ? "trophy" : "trophy2";
+      try {
+        const [definitions, earned] = await Promise.all([
+          getTitleTrophies(auth, game.titleId, "all", {
+            npServiceName,
+            limit: 1000,
+          }),
+          getUserTrophiesEarnedForTitle(auth, "me", game.titleId, "all", {
+            npServiceName,
+            limit: 1000,
+          }),
+        ]);
+
+        const earnedById = new Map(
+          (earned.trophies ?? []).map((item) => [String(item.trophyId), item])
+        );
+
+        for (const trophy of definitions.trophies ?? []) {
+          const externalId = String(trophy.trophyId);
+          const userTrophy = earnedById.get(externalId);
+          const rawTier = String(trophy.trophyType ?? "").toLowerCase();
+          const tier = ["bronze", "silver", "gold", "platinum"].includes(rawTier)
+            ? (rawTier as PsnSyncedAchievement["trophyTier"])
+            : null;
+          if (!tier) continue;
+
+          achievements.push({
+            titleId: game.titleId,
+            platformSlug: game.platformSlug,
+            externalId,
+            trophyGroupId: "all",
+            title: String(trophy.trophyName ?? `Trophy ${externalId}`),
+            description: trophy.trophyDetail ? String(trophy.trophyDetail) : null,
+            iconUrl: trophy.trophyIconUrl ? String(trophy.trophyIconUrl) : null,
+            trophyTier: tier,
+            isHidden: Boolean(trophy.trophyHidden),
+            unlocked: Boolean(userTrophy?.earned),
+            unlockedAt: userTrophy?.earnedDateTime
+              ? String(userTrophy.earnedDateTime)
+              : null,
+          });
+        }
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "PSN request failed";
+        warnings.push(`Trophy details unavailable for ${game.name}: ${message}`);
+      }
+    })
+  );
+
+  return { achievements, warnings, refreshedTokens: tokens };
 }
 
 /** Sync played games, playtime, and trophy summaries from PSN. */
@@ -456,6 +699,7 @@ export async function syncPsnAccountData(
     accountId,
     avatarUrl,
     trophyLevel,
+    earnedTrophies: null,
     games: Array.from(gameMap.values()),
     achievements,
     warnings,

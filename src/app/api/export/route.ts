@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { readDb } from "@/lib/data/store";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { fetchAllPages } from "@/lib/supabase/paginate";
 
 export const dynamic = "force-dynamic";
 
@@ -35,8 +36,17 @@ export async function GET() {
       supabase.from("user_games").select("*").eq("user_id", user.id),
       supabase.from("play_sessions").select("*").eq("user_id", user.id).order("started_at", { ascending: false }),
       supabase.from("playtime_snapshots").select("*").eq("user_id", user.id),
-      supabase.from("achievements").select("*"),
-      supabase.from("user_achievements").select("*").eq("user_id", user.id),
+      fetchAllPages((from, to) =>
+        supabase.from("achievements").select("*").order("id", { ascending: true }).range(from, to)
+      ),
+      fetchAllPages((from, to) =>
+        supabase
+          .from("user_achievements")
+          .select("*")
+          .eq("user_id", user.id)
+          .order("id", { ascending: true })
+          .range(from, to)
+      ),
       supabase.from("reviews").select("*").eq("user_id", user.id),
     ]);
 

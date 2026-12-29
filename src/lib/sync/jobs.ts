@@ -118,3 +118,81 @@ export async function findActiveSyncJob(
   if (error || !data) return null;
   return data;
 }
+
+export type SyncErrorKind = "auth" | "rate_limit" | "timeout" | "api" | "unknown";
+
+/**
+ * Classifies sync failures so routes, logs, and UI distinguish auth errors,
+ * rate limits, timeouts, and upstream API issues honestly.
+ */
+export function classifySyncError(error: unknown): {
+  kind: SyncErrorKind;
+  message: string;
+} {
+  const message =
+    error instanceof Error ? error.message : "Unexpected synchronization error.";
+  const lower = message.toLowerCase();
+
+  if (
+    lower.includes("401") ||
+    lower.includes("403") ||
+    lower.includes("npsso") ||
+    lower.includes("api key was rejected") ||
+    lower.includes("unauthorized") ||
+    lower.includes("invalid token") ||
+    lower.includes("expired") ||
+    lower.includes("credentials are incomplete")
+  ) {
+    return { kind: "auth", message };
+  }
+
+  if (lower.includes("429") || lower.includes("rate limit")) {
+    return { kind: "rate_limit", message };
+  }
+
+  if (
+    lower.includes("timeout") ||
+    lower.includes("timed out") ||
+    lower.includes("aborted") ||
+    lower.includes("econnreset")
+  ) {
+    return { kind: "timeout", message };
+  }
+
+  if (
+    lower.includes("openxbl") ||
+    lower.includes("psn") ||
+    lower.includes("fetch failed") ||
+    lower.includes("status 5")
+  ) {
+    return { kind: "api", message };
+  }
+
+  return { kind: "unknown", message };
+}
+
+/**
+ * Splits an array into fixed-size chunks for bulk Supabase upserts.
+ */
+export function chunkArray<T>(items: T[], chunkSize: number = 200): T[][] {
+  if (items.length === 0) return [];
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += chunkSize) {
+    chunks.push(items.slice(i, i + chunkSize));
+  }
+  return chunks;
+}
+
+/**
+ * Deduplicates rows by a caller-supplied key (last writer wins) so Postgres
+ * `ON CONFLICT DO UPDATE command cannot affect row a second time` never fires
+ * during bulk upserts.
+ */
+export function dedupeByKey<T>(items: T[], keyFn: (item: T) => string): T[] {
+  const map = new Map<string, T>();
+  for (const item of items) {
+    map.set(keyFn(item), item);
+  }
+  return Array.from(map.values());
+}
+
