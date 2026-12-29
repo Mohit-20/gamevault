@@ -152,9 +152,10 @@
 **Status:** PENDING
 **Finding:** `buildLeaderboard` in `src/lib/data/selectors.ts` uses `f.stats` from `FriendProfileSummary` for friend leaderboard entries. In Supabase mode, friends loaded from the `friendships` table have no `stats` field — they are excluded from the leaderboard. A separate query to aggregate friend stats from their `user_games` and `user_achievements` (respecting their privacy preferences) is needed.
 
-### Friends — `src/proxy.ts` cleanup
-**Status:** PENDING
-**Finding:** `src/proxy.ts` is a dead file (exports `proxy()` instead of `middleware()`). It does not conflict with `src/middleware.ts` but should be deleted to avoid confusion.
+### ~~`src/proxy.ts` cleanup~~ — RESOLVED
+**Status:** DONE (TESTING PENDING)
+**Finding:** `src/proxy.ts` was a dead file exporting `proxy()` instead of `middleware()`. Next.js on Vercel treated it as a legacy middleware file and threw a build error: *Both middleware file and proxy file are detected*.
+**Fix:** Deleted `src/proxy.ts`. Only `src/middleware.ts` remains.
 
 ### Signup page — Supabase mode
 **Status:** NEED TO VERIFY
@@ -195,7 +196,7 @@
 | — | Xbox playtime zero hours | BLOCKED (needs live API key) |
 | — | Signup page `useSearchParams` Suspense | NEED TO VERIFY |
 | — | Analytics page charts | NEED TO VERIFY |
-| — | Delete `src/proxy.ts` dead file | PENDING |
+| — | Delete `src/proxy.ts` dead file | DONE (TESTING PENDING) |
 
 ---
 
@@ -273,7 +274,7 @@
 - [x] RLS enabled on all tables
 - [x] Encrypted credentials never returned to client
 - [x] `force-dynamic` on workspace and export routes
-- [ ] `src/proxy.ts` dead file should be deleted
+- [x] `src/proxy.ts` dead file deleted (was causing Vercel build error)
 - [ ] `npm run typecheck` should be run to catch any regressions
 
 ---
