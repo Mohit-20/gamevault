@@ -46,9 +46,36 @@ import {
   formatTimer,
 } from "@/lib/utils";
 
+function useGreeting(): string {
+  const [greeting, setGreeting] = React.useState("");
+
+  React.useEffect(() => {
+    function compute() {
+      const hour = new Date().getHours();
+      if (hour >= 5 && hour < 12) return "Good morning";
+      if (hour >= 12 && hour < 17) return "Good afternoon";
+      return "Good evening";
+    }
+    setGreeting(compute());
+    // Recompute at the next period boundary
+    const now = new Date();
+    const hour = now.getHours();
+    const nextBoundary = hour < 5 ? 5 : hour < 12 ? 12 : hour < 17 ? 17 : 29; // 29 = 5 next day
+    const nextDate = new Date(now);
+    nextDate.setHours(nextBoundary % 24, 0, 0, 0);
+    if (nextBoundary >= 24) nextDate.setDate(nextDate.getDate() + 1);
+    const msUntilNext = nextDate.getTime() - now.getTime();
+    const timer = setTimeout(() => setGreeting(compute()), msUntilNext);
+    return () => clearTimeout(timer);
+  }, []);
+
+  return greeting;
+}
+
 export default function DashboardPage() {
   const { data, loading, activeSession, elapsedSeconds, startSession, error } = useGameVault();
   const router = useRouter();
+  const greeting = useGreeting();
   const [activityWindow, setActivityWindow] = React.useState<"weekly" | "monthly">("weekly");
 
   // In Supabase mode an unauthenticated workspace fetch returns 401.
@@ -105,7 +132,7 @@ export default function DashboardPage() {
           <div className="gv-dashboard-intro">
             <span className="gv-eyebrow">YOUR PERSONAL GAMING UNIVERSE</span>
             <h1 id="dashboard-heading">
-              Good afternoon, {profile.displayName.split(" ")[0]} <span aria-hidden="true">✦</span>
+              {greeting || "Welcome back"}, {profile.displayName.split(" ")[0]} <span aria-hidden="true">✦</span>
             </h1>
             <p>{summary.totalLibraryCount} games in your vault. Your PlayStation and Xbox journey, all in one place.</p>
             {featured && (

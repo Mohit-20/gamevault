@@ -12,10 +12,12 @@ import { getEnvMode } from "@/lib/utils";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type {
   Achievement,
+  FriendProfileSummary,
   Game,
   Platform,
   PlaySession,
   PlaytimeSnapshot,
+  ProfileVisibility,
   Review,
   SyncJob,
   SyncLog,
@@ -225,8 +227,46 @@ export async function GET() {
       platformRows.map((platform) => [platform.id, platform.slug])
     );
 
-    // Keep local store only for friends (not yet migrated to Supabase).
+    // Keep local store only for friends — load from Supabase friendships table.
     const base = readDb();
+
+    // Load friends from Supabase friendships table
+    const { data: friendships } = await admin
+      .from("friendships")
+      .select(
+        "id, requester_id, addressee_id, status, requester:profiles!friendships_requester_id_fkey(id, username, display_name, avatar_url, visibility), addressee:profiles!friendships_addressee_id_fkey(id, username, display_name, avatar_url, visibility)"
+      )
+      .or(`requester_id.eq.${user.id},addressee_id.eq.${user.id}`);
+
+    const friends: FriendProfileSummary[] = (friendships ?? []).map((row) => {
+      const isSender = row.requester_id === user.id;
+      const other = isSender
+        ? (row.addressee as { id: string; username: string; display_name: string; avatar_url: string | null; visibility: string })
+        : (row.requester as { id: string; username: string; display_name: string; avatar_url: string | null; visibility: string });
+
+      let friendshipStatus: FriendProfileSummary["friendshipStatus"];
+      if (row.status === "accepted") {
+        friendshipStatus = "accepted";
+      } else if (row.status === "declined") {
+        friendshipStatus = "declined";
+      } else if (row.status === "blocked") {
+        friendshipStatus = "blocked";
+      } else if (isSender) {
+        friendshipStatus = "pending";
+      } else {
+        friendshipStatus = "incoming";
+      }
+
+      return {
+        id: other.id,
+        username: other.username,
+        displayName: other.display_name,
+        avatarUrl: other.avatar_url,
+        visibility: other.visibility as ProfileVisibility,
+        friendshipId: row.id,
+        friendshipStatus,
+      };
+    });
 
     const connectedAccounts: ConnectedAccountSafe[] = (
       connectedAccountsResult.data ?? []
@@ -352,7 +392,7 @@ export async function GET() {
     }));
 
     const db = {
-      // Static seed data only used for friends (not yet in Supabase).
+      // Static seed data only used for local demo fallback.
       ...base,
 
       profile: {
@@ -472,6 +512,8 @@ export async function GET() {
       syncJobs,
       syncLogs,
       notifications,
+      // Friends now come from Supabase friendships table.
+      friends,
     };
 
     const response = {
