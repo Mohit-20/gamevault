@@ -249,28 +249,20 @@ export async function GET() {
       addressee: { id: string; username: string; display_name: string; avatar_url: string | null; visibility: string }[];
     };
 
-    const friends: FriendProfileSummary[] = ((friendships ?? []) as FriendshipRow[]).map((row) => {
+    const friends: FriendProfileSummary[] = ((friendships ?? []) as FriendshipRow[]).flatMap((row) => {
       const isSender = row.requester_id === user.id;
-      const other = isSender
-        ? row.addressee[0]
-        : row.requester[0];
+      const other = isSender ? row.addressee[0] : row.requester[0];
 
-      if (!other) return null;
+      if (!other) return [];
 
       let friendshipStatus: FriendProfileSummary["friendshipStatus"];
-      if (row.status === "accepted") {
-        friendshipStatus = "accepted";
-      } else if (row.status === "declined") {
-        friendshipStatus = "declined";
-      } else if (row.status === "blocked") {
-        friendshipStatus = "blocked";
-      } else if (isSender) {
-        friendshipStatus = "pending";
-      } else {
-        friendshipStatus = "incoming";
-      }
+      if (row.status === "accepted") friendshipStatus = "accepted";
+      else if (row.status === "declined") friendshipStatus = "declined";
+      else if (row.status === "blocked") friendshipStatus = "blocked";
+      else if (isSender) friendshipStatus = "pending";
+      else friendshipStatus = "incoming";
 
-      return {
+      const f: FriendProfileSummary = {
         id: other.id,
         username: other.username,
         displayName: other.display_name,
@@ -279,7 +271,8 @@ export async function GET() {
         friendshipId: row.id,
         friendshipStatus,
       };
-    }).filter((f): f is FriendProfileSummary => f !== null);
+      return [f];
+    });
 
     const connectedAccounts: ConnectedAccountSafe[] = (
       connectedAccountsResult.data ?? []

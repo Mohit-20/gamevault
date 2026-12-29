@@ -5,7 +5,7 @@
 **Branch:** `gamevault-bugfix`
 **Total fixes applied:** 19
 **Runtime tested:** No — static code edits only. All fixes require `npm run dev` to validate.
-**Last updated:** Added coding guidelines rule file + security scan findings (session 3).
+**Last updated:** Added coding guidelines rule file + security scan findings (session 3). Fixed 2 recurring TS build errors (session 4).
 
 ---
 
@@ -160,6 +160,24 @@
 
 ---
 
+## Part B3 — Session 4 — Recurring Vercel TS Build Errors
+
+### Fix 20 — `workspace/route.ts` — `map+filter` null type predicate failure
+**Status:** DONE (TESTING PENDING)
+**Error:** `TS2322` — `(FriendProfileSummary | null)[]` not assignable to `FriendProfileSummary[]`. `TS2677` — type predicate `f is FriendProfileSummary` fails because intermediate mapped type has `friendshipId: string` which is incompatible with `FriendProfileSummary.friendshipId: string | null`.
+**Root cause:** `.map()` returning `T | null` then `.filter((f): f is T => f !== null)` — TS cannot narrow through the predicate when the mapped shape doesn't exactly match the target type.
+**Fix:** Replaced `.map(...).filter()` with `.flatMap()` — returns `[]` for missing profiles, `[f]` otherwise. TS infers `FriendProfileSummary[]` directly with no null intermediate.
+**Files modified:** `src/app/api/workspace/route.ts`
+
+### Fix 21 — `xbox/sync/route.ts` — `undefined` not assignable to `string` in Supabase update
+**Status:** DONE (TESTING PENDING)
+**Error:** `TS2345` — `string | undefined` not assignable to `string` at `last_played_at: syncedGame.lastPlayedAt ?? undefined`.
+**Root cause:** Supabase `.update()` column types require `string | null`, not `string | undefined`. The `?? undefined` fallback produces the wrong type.
+**Fix:** Changed `?? undefined` to `?? null`.
+**Files modified:** `src/app/api/integrations/xbox/sync/route.ts`
+
+---
+
 ## Part C — Outstanding Tasks
 
 ### Xbox playtime investigation
@@ -226,6 +244,8 @@
 | — | Xbox playtime zero hours | BLOCKED (needs live API key) |
 | — | Signup page `useSearchParams` Suspense | NEED TO VERIFY |
 | — | Analytics page charts | NEED TO VERIFY |
+| 20 | `workspace/route.ts` friends `map+filter` → `flatMap` | DONE (TESTING PENDING) |
+| 21 | `xbox/sync/route.ts` `lastPlayedAt ?? null` | DONE (TESTING PENDING) |
 | — | Delete `src/proxy.ts` dead file | DONE (TESTING PENDING) |
 | — | `.amazonq/rules/coding-guidelines.md` created | DONE |
 | — | Security scan — hardcoded credentials (`gamevault-provider.tsx`) | DEFERRED |
