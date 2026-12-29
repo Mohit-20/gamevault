@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Gamepad2 } from "lucide-react";
 import { Button, Card, Input } from "@/components/ui/primitives";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { getSafeNextPath } from "@/lib/utils";
 
 function LoginForm() {
   const router = useRouter();
@@ -41,7 +42,7 @@ function LoginForm() {
         return;
       }
 
-      router.replace(searchParams.get("next") ?? "/");
+      router.replace(getSafeNextPath(searchParams.get("next")));
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to sign in. Please try again.");

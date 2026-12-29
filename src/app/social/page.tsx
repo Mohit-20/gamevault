@@ -52,6 +52,7 @@ export default function SocialPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, ...payload }),
     });
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
     if (res.ok) {
       toast(
         action === "send"
@@ -66,6 +67,8 @@ export default function SocialPage() {
       if (action === "send") setUsername("");
       if (action === "remove") setCompareFriend(null);
       await refresh();
+    } else {
+      toast(json.error ?? "Friend action failed.", "error");
     }
   };
 
@@ -101,7 +104,9 @@ export default function SocialPage() {
                 <div className="flex items-center gap-2">
                   <Button
                     size="sm"
-                    onClick={() => void runAction("accept", { targetId: f.id })}
+                    onClick={() =>
+                      void runAction("accept", { targetId: f.friendshipId ?? f.id })
+                    }
                   >
                     <Check className="h-3.5 w-3.5" />
                     Accept
@@ -109,7 +114,9 @@ export default function SocialPage() {
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => void runAction("decline", { targetId: f.id })}
+                    onClick={() =>
+                      void runAction("decline", { targetId: f.friendshipId ?? f.id })
+                    }
                   >
                     <X className="h-3.5 w-3.5" />
                     Decline
@@ -250,7 +257,9 @@ export default function SocialPage() {
                     Compare
                   </Button>
                   <button
-                    onClick={() => void runAction("remove", { targetId: f.id })}
+                    onClick={() =>
+                      void runAction("remove", { targetId: f.friendshipId ?? f.id })
+                    }
                     aria-label="Remove friend"
                     className="rounded-lg p-1.5 text-[var(--text-muted)] hover:text-red-600 cursor-pointer"
                   >

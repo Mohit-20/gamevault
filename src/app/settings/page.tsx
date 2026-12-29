@@ -24,7 +24,7 @@ import {
   Skeleton,
   Textarea,
 } from "@/components/ui/primitives";
-import { cn, formatRelativeDate } from "@/lib/utils";
+import { cn, formatRelativeDate, getBrowserTimeZone } from "@/lib/utils";
 import type { ProfileVisibility, ThemePreference } from "@/types/gamevault";
 
 export default function SettingsPage() {
@@ -140,12 +140,22 @@ export default function SettingsPage() {
   const syncPsn = async () => {
     setSyncingPsn(true);
     try {
-      const res = await fetch("/api/integrations/psn/sync", { method: "POST" });
-      const json = (await res.json()) as { job?: { status: string; errorMessage?: string } };
+      const tz = getBrowserTimeZone();
+      const res = await fetch("/api/integrations/psn/sync", {
+        method: "POST",
+        headers: tz ? { "x-user-timezone": tz } : undefined,
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        job?: { status?: string; errorMessage?: string; error_message?: string };
+      };
       if (!res.ok) {
-        toast(json.job?.errorMessage ?? "PSN sync failed.", "error");
+        toast(
+          json.error ?? json.job?.error_message ?? json.job?.errorMessage ?? "PSN sync failed.",
+          "error"
+        );
       } else {
-        toast(`PSN sync finished (${json.job?.status}).`, "success");
+        toast(`PSN sync finished (${json.job?.status ?? "done"}).`, "success");
       }
       await refresh();
     } finally {
@@ -187,12 +197,22 @@ export default function SettingsPage() {
   const syncXbox = async () => {
     setSyncingXbox(true);
     try {
-      const res = await fetch("/api/integrations/xbox/sync", { method: "POST" });
-      const json = (await res.json()) as { job?: { status: string; errorMessage?: string } };
+      const tz = getBrowserTimeZone();
+      const res = await fetch("/api/integrations/xbox/sync", {
+        method: "POST",
+        headers: tz ? { "x-user-timezone": tz } : undefined,
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        job?: { status?: string; errorMessage?: string; error_message?: string };
+      };
       if (!res.ok) {
-        toast(json.job?.errorMessage ?? "Xbox sync failed.", "error");
+        toast(
+          json.error ?? json.job?.error_message ?? json.job?.errorMessage ?? "Xbox sync failed.",
+          "error"
+        );
       } else {
-        toast(`Xbox sync finished (${json.job?.status}).`, "success");
+        toast(`Xbox sync finished (${json.job?.status ?? "done"}).`, "success");
       }
       await refresh();
     } finally {
@@ -209,9 +229,12 @@ export default function SettingsPage() {
   const handleImportCsv = async () => {
     setImporting(true);
     try {
+      const tz = getBrowserTimeZone();
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (tz) headers["x-user-timezone"] = tz;
       const res = await fetch("/api/import", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({ csv: csvText }),
       });
       const json = (await res.json()) as {
@@ -236,10 +259,16 @@ export default function SettingsPage() {
 
   const handleReset = async () => {
     const res = await fetch("/api/account/reset", { method: "POST" });
+    const json = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      message?: string;
+    };
     if (res.ok) {
       setResetOpen(false);
-      toast("Workspace reset to clean defaults.");
+      toast(json.message ?? "Workspace reset to clean defaults.", "success");
       await refresh();
+    } else {
+      toast(json.error ?? "Could not reset workspace data.", "error");
     }
   };
 
@@ -563,11 +592,11 @@ export default function SettingsPage() {
         open={resetOpen}
         onClose={() => setResetOpen(false)}
         title="Reset workspace data?"
-        description="This permanently clears your current local changes and restores the default seed state. Export your JSON backup first if needed."
+        description="This permanently clears your library, sessions, snapshots, reviews, friendships, sync history, and connected accounts. Export your JSON backup first if needed."
       >
         <div className="flex items-center gap-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 p-3 text-xs text-amber-900 dark:text-amber-200 mb-5">
           <AlertTriangle className="h-4 w-4 shrink-0" />
-          <span>In Supabase mode, use account deletion to cascade-remove your profile and all RLS-scoped records.</span>
+          <span>In Supabase mode, only your user-owned data is cleared. Your login account, profile, preferences, and other users&apos; data remain untouched.</span>
         </div>
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={() => setResetOpen(false)}>

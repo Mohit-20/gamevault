@@ -83,24 +83,54 @@ export async function POST(req: NextRequest) {
       }
     } else if ((action === "accept" || action === "decline") && targetId) {
       const newStatus = action === "accept" ? "accepted" : "declined";
-      const { error } = await admin
+      // Match by friendship row ID first; fall back to requester_id for callers
+      // that send the friend's profile ID. Only the addressee may accept/decline.
+      const { data: updatedById, error } = await admin
         .from("friendships")
         .update({ status: newStatus })
         .eq("id", targetId)
-        .eq("addressee_id", user.id); // only the addressee can accept/decline
+        .eq("addressee_id", user.id)
+        .select("id");
 
       if (error) {
         return NextResponse.json({ error: "Could not update friendship." }, { status: 500 });
       }
+
+      if (!updatedById || updatedById.length === 0) {
+        const { error: fallbackError } = await admin
+          .from("friendships")
+          .update({ status: newStatus })
+          .eq("requester_id", targetId)
+          .eq("addressee_id", user.id)
+          .eq("status", "pending");
+
+        if (fallbackError) {
+          return NextResponse.json({ error: "Could not update friendship." }, { status: 500 });
+        }
+      }
     } else if (action === "remove" && targetId) {
-      const { error } = await admin
+      const { data: deletedById, error } = await admin
         .from("friendships")
         .delete()
         .eq("id", targetId)
-        .or(`requester_id.eq.${user.id},addressee_id.eq.${user.id}`);
+        .or(`requester_id.eq.${user.id},addressee_id.eq.${user.id}`)
+        .select("id");
 
       if (error) {
         return NextResponse.json({ error: "Could not remove friend." }, { status: 500 });
+      }
+
+      if (!deletedById || deletedById.length === 0) {
+        const { error: fallbackError } = await admin
+          .from("friendships")
+          .delete()
+          .or(
+            `and(requester_id.eq.${user.id},addressee_id.eq.${targetId}),and(requester_id.eq.${targetId},addressee_id.eq.${user.id})`
+          );
+
+        if (fallbackError) {
+          return NextResponse.json({ error: "Could not remove friend." }, { status: 500 });
+        }
       }
     }
 
@@ -116,18 +146,35 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Could not load friends." }, { status: 500 });
     }
 
+    type JoinedProfile = {
+      id: string;
+      username: string;
+      display_name: string;
+      avatar_url: string | null;
+      visibility: string;
+    };
+
     type FriendshipRow = {
       id: string;
       requester_id: string;
       addressee_id: string;
       status: string;
-      requester: { id: string; username: string; display_name: string; avatar_url: string | null; visibility: string }[];
-      addressee: { id: string; username: string; display_name: string; avatar_url: string | null; visibility: string }[];
+      requester: JoinedProfile | JoinedProfile[] | null;
+      addressee: JoinedProfile | JoinedProfile[] | null;
+    };
+
+    // PostgREST returns a single object for many-to-one FK joins, but array
+    // shapes can occur depending on generated client types. Handle both safely.
+    const unwrapProfile = (
+      val: JoinedProfile | JoinedProfile[] | null | undefined
+    ): JoinedProfile | undefined => {
+      if (!val) return undefined;
+      return Array.isArray(val) ? val[0] : val;
     };
 
     const friends: FriendProfileSummary[] = ((friendships ?? []) as FriendshipRow[]).flatMap((row) => {
       const isSender = row.requester_id === user.id;
-      const other = isSender ? row.addressee[0] : row.requester[0];
+      const other = unwrapProfile(isSender ? row.addressee : row.requester);
       if (!other) return [];
 
       let friendshipStatus: FriendProfileSummary["friendshipStatus"];

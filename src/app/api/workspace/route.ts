@@ -8,7 +8,8 @@ import {
 } from "@/lib/data/selectors";
 import { isIgdbConfigured } from "@/lib/integrations/igdb";
 import { isOpenXblConfigured } from "@/lib/integrations/xbox";
-import { getEnvMode } from "@/lib/utils";
+import { recoverStaleSyncJobs } from "@/lib/sync/jobs";
+import { getEnvMode, localMonthKey } from "@/lib/utils";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type {
@@ -126,6 +127,10 @@ export async function GET() {
       );
     }
 
+    // Recover genuinely abandoned running sync jobs before loading workspace.
+    const admin = createSupabaseAdminClient();
+    await recoverStaleSyncJobs(admin, user.id);
+
     // Load achievements from Supabase instead of the local JSON store.
     const gameIds = (gamesResult.data ?? []).map((game) => game.id);
 
@@ -228,9 +233,8 @@ export async function GET() {
       platformRows.map((platform) => [platform.id, platform.slug])
     );
 
-    // Keep local store only for friends — load from Supabase friendships table.
+    // Keep local store only as fallback defaults; friends come from Supabase.
     const base = readDb();
-    const admin = createSupabaseAdminClient();
 
     // Load friends from Supabase friendships table
     const { data: friendships } = await admin
@@ -240,18 +244,33 @@ export async function GET() {
       )
       .or(`requester_id.eq.${user.id},addressee_id.eq.${user.id}`);
 
+    type JoinedProfile = {
+      id: string;
+      username: string;
+      display_name: string;
+      avatar_url: string | null;
+      visibility: string;
+    };
+
     type FriendshipRow = {
       id: string;
       requester_id: string;
       addressee_id: string;
       status: string;
-      requester: { id: string; username: string; display_name: string; avatar_url: string | null; visibility: string }[];
-      addressee: { id: string; username: string; display_name: string; avatar_url: string | null; visibility: string }[];
+      requester: JoinedProfile | JoinedProfile[] | null;
+      addressee: JoinedProfile | JoinedProfile[] | null;
     };
 
-    const friends: FriendProfileSummary[] = ((friendships ?? []) as FriendshipRow[]).flatMap((row) => {
+    const unwrapProfile = (
+      val: JoinedProfile | JoinedProfile[] | null | undefined
+    ): JoinedProfile | undefined => {
+      if (!val) return undefined;
+      return Array.isArray(val) ? val[0] : val;
+    };
+
+    const rawFriends: FriendProfileSummary[] = ((friendships ?? []) as FriendshipRow[]).flatMap((row) => {
       const isSender = row.requester_id === user.id;
-      const other = isSender ? row.addressee[0] : row.requester[0];
+      const other = unwrapProfile(isSender ? row.addressee : row.requester);
 
       if (!other) return [];
 
@@ -272,6 +291,118 @@ export async function GET() {
         friendshipStatus,
       };
       return [f];
+    });
+
+    // Aggregate leaderboard stats for accepted friends respecting visibility
+    // and privacy preferences.
+    const acceptedFriendIds = rawFriends
+      .filter((f) => f.friendshipStatus === "accepted" && f.visibility !== "private")
+      .map((f) => f.id);
+
+    const friendStatsById = new Map<string, NonNullable<FriendProfileSummary["stats"]>>();
+    if (acceptedFriendIds.length > 0) {
+      const monthStart = `${localMonthKey()}-01`;
+      const [fPrefsRes, fGamesRes, fSnapsRes, fSessionsRes, fAchsRes] = await Promise.all([
+        admin
+          .from("user_preferences")
+          .select("user_id, show_playtime_publicly, show_achievements_publicly")
+          .in("user_id", acceptedFriendIds),
+        admin
+          .from("user_games")
+          .select(
+            "user_id, status, synced_playtime_minutes, session_playtime_minutes, manual_playtime_minutes, imported_playtime_minutes"
+          )
+          .in("user_id", acceptedFriendIds),
+        admin
+          .from("playtime_snapshots")
+          .select("user_id, snapshot_date, delta_minutes, source")
+          .in("user_id", acceptedFriendIds)
+          .gte("snapshot_date", monthStart),
+        admin
+          .from("play_sessions")
+          .select("user_id, started_at, duration_seconds")
+          .in("user_id", acceptedFriendIds)
+          .gte("started_at", `${monthStart}T00:00:00.000Z`),
+        admin
+          .from("user_achievements")
+          .select("user_id, unlocked, achievement:achievements(platform_slug, trophy_tier, gamerscore)")
+          .in("user_id", acceptedFriendIds)
+          .eq("unlocked", true),
+      ]);
+
+      const prefsByFriend = new Map(
+        (fPrefsRes.data ?? []).map((p) => [p.user_id as string, p])
+      );
+
+      for (const friendId of acceptedFriendIds) {
+        const pref = prefsByFriend.get(friendId);
+        const showPlaytime = pref?.show_playtime_publicly ?? true;
+        const showAchievements = pref?.show_achievements_publicly ?? true;
+
+        let totalPlaytimeMinutes = 0;
+        let gamesCompleted = 0;
+        let monthlyMinutes = 0;
+        const psTrophies = { bronze: 0, silver: 0, gold: 0, platinum: 0 };
+        let xboxGamerscore = 0;
+
+        for (const ug of fGamesRes.data ?? []) {
+          if (ug.user_id !== friendId) continue;
+          if (ug.status === "completed") gamesCompleted += 1;
+          if (showPlaytime) {
+            totalPlaytimeMinutes +=
+              (ug.synced_playtime_minutes ?? 0) +
+              (ug.session_playtime_minutes ?? 0) +
+              (ug.manual_playtime_minutes ?? 0) +
+              (ug.imported_playtime_minutes ?? 0);
+          }
+        }
+
+        if (showPlaytime) {
+          for (const ses of fSessionsRes.data ?? []) {
+            if (ses.user_id !== friendId) continue;
+            monthlyMinutes += Math.max(0, (ses.duration_seconds ?? 0) / 60);
+          }
+          for (const snap of fSnapsRes.data ?? []) {
+            if (snap.user_id !== friendId) continue;
+            if (snap.source === "platform_sync" || snap.source === "imported") {
+              monthlyMinutes += Math.max(0, snap.delta_minutes ?? 0);
+            }
+          }
+        }
+
+        if (showAchievements) {
+          for (const ua of fAchsRes.data ?? []) {
+            if (ua.user_id !== friendId) continue;
+            const rawAch = ua.achievement as
+              | { platform_slug?: string; trophy_tier?: string | null; gamerscore?: number | null }
+              | Array<{ platform_slug?: string; trophy_tier?: string | null; gamerscore?: number | null }>
+              | null;
+            const ach = Array.isArray(rawAch) ? rawAch[0] : rawAch;
+            if (!ach) continue;
+            if (ach.platform_slug === "psn") {
+              if (ach.trophy_tier === "bronze") psTrophies.bronze += 1;
+              else if (ach.trophy_tier === "silver") psTrophies.silver += 1;
+              else if (ach.trophy_tier === "gold") psTrophies.gold += 1;
+              else if (ach.trophy_tier === "platinum") psTrophies.platinum += 1;
+            } else if (ach.platform_slug === "xbox") {
+              xboxGamerscore += ach.gamerscore ?? 0;
+            }
+          }
+        }
+
+        friendStatsById.set(friendId, {
+          totalPlaytimeMinutes: Math.round(totalPlaytimeMinutes),
+          gamesCompleted,
+          psTrophies,
+          xboxGamerscore,
+          monthlyMinutes: Math.round(monthlyMinutes),
+        });
+      }
+    }
+
+    const friends: FriendProfileSummary[] = rawFriends.map((f) => {
+      const stats = friendStatsById.get(f.id);
+      return stats ? { ...f, stats } : f;
     });
 
     const connectedAccounts: ConnectedAccountSafe[] = (

@@ -56,6 +56,85 @@ export function formatShortDate(iso: string | null): string {
 }
 
 /**
+ * Formats a Date or ISO timestamp as a YYYY-MM-DD calendar date in a consistent
+ * timezone (browser/runtime local timezone when `timeZone` is omitted).
+ * Bare YYYY-MM-DD strings are returned unchanged so date-only columns never shift.
+ */
+export function localDateKey(
+  input: Date | string = new Date(),
+  timeZone?: string
+): string {
+  if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input)) {
+    return input;
+  }
+
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) {
+    const fallback = new Date();
+    return `${fallback.getFullYear()}-${String(fallback.getMonth() + 1).padStart(2, "0")}-${String(fallback.getDate()).padStart(2, "0")}`;
+  }
+
+  if (timeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).formatToParts(d);
+      const year = parts.find((p) => p.type === "year")?.value;
+      const month = parts.find((p) => p.type === "month")?.value;
+      const day = parts.find((p) => p.type === "day")?.value;
+      if (year && month && day) return `${year}-${month}-${day}`;
+    } catch {
+      // Fall through to local Date getters when an invalid timeZone is supplied.
+    }
+  }
+
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/**
+ * Formats a Date or ISO timestamp as YYYY-MM in the given/local timezone.
+ */
+export function localMonthKey(
+  input: Date | string = new Date(),
+  timeZone?: string
+): string {
+  return localDateKey(input, timeZone).slice(0, 7);
+}
+
+/**
+ * Returns the browser's IANA timezone name when available.
+ */
+export function getBrowserTimeZone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Validates a redirect `next` path to prevent open redirects.
+ * Only permits same-origin relative paths (never protocol-relative `//`,
+ * backslashes, or auth loop paths).
+ */
+export function getSafeNextPath(raw: string | null | undefined): string {
+  if (!raw) return "/";
+  const trimmed = raw.trim();
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("\\") ||
+    trimmed.startsWith("/auth/")
+  ) {
+    return "/";
+  }
+  return trimmed;
+}
+
+/**
  * Parses Sony PSN ISO-8601 durations (e.g. "PT42H15M30S", "PT125M") to minutes.
  */
 export function parseIsoDurationToMinutes(iso?: string | null): number {

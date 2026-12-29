@@ -1,10 +1,10 @@
 -- Migration: 0003_friends_supabase_api.sql
 -- Adds a safe view for friend profiles used by the friends API route.
 -- The friendships table and its RLS policies already exist in 0001_initial_schema.sql.
--- This migration adds the helper view needed to resolve friend profile data
--- without exposing private fields.
+-- Uses security_invoker = true so underlying RLS policies apply to the caller.
 
-create or replace view public.friend_profiles_safe as
+create or replace view public.friend_profiles_safe
+with (security_invoker = true) as
 select
   p.id,
   p.username,
@@ -23,3 +23,6 @@ join public.profiles p
   end
 where f.requester_id = auth.uid()
    or f.addressee_id = auth.uid();
+
+revoke all on public.friend_profiles_safe from anon, public;
+grant select on public.friend_profiles_safe to authenticated;

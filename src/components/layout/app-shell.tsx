@@ -14,6 +14,7 @@ import {
   LayoutDashboard,
   Library,
   LogOut,
+  Menu,
   Monitor,
   Moon,
   Pause,
@@ -25,8 +26,7 @@ import {
   Timer,
   Trophy,
   Users,
-  UserRound,
-  Plus,
+  X,
 } from "lucide-react";
 import { cn, formatTimer } from "@/lib/utils";
 import { useGameVault } from "@/components/providers/gamevault-provider";
@@ -48,13 +48,14 @@ const MOBILE_NAV = [
   { href: "/", label: "Home", icon: LayoutDashboard },
   { href: "/library", label: "Library", icon: Library },
   { href: "/analytics", label: "Stats", icon: BarChart3 },
-  { href: "/settings", label: "Profile", icon: UserRound },
+  { href: "/sessions", label: "Sessions", icon: Timer },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = React.useState(false);
   const [notifOpen, setNotifOpen] = React.useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const { theme, setTheme } = useTheme();
   const [mounted, setMounted] = React.useState(false);
   const {
@@ -86,6 +87,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     setMounted(true);
   }, []);
+
+  React.useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [pathname]);
+
+  React.useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobileMenuOpen]);
 
   // Auth pages get a clean distraction-free layout
   if (pathname.startsWith("/auth")) {
@@ -433,14 +447,131 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           );
         })}
         <button
-          onClick={() => void handleLogout()}
-          aria-label="Sign out"
-          className="gv-mobile-nav-item"
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          aria-label="Open navigation menu"
+          aria-expanded={mobileMenuOpen}
+          className={cn("gv-mobile-nav-item cursor-pointer", mobileMenuOpen ? "is-active" : "")}
         >
-          <LogOut aria-hidden="true" />
-          <span className="gv-mobile-nav-label">Sign out</span>
+          <Menu aria-hidden="true" />
+          <span className="gv-mobile-nav-label">More</span>
         </button>
       </nav>
+
+      {/* Mobile Navigation Drawer */}
+      <div
+        className={cn(
+          "gv-mobile-drawer-root fixed inset-0 z-50 md:hidden transition-opacity duration-200",
+          mobileMenuOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
+        )}
+        aria-hidden={!mobileMenuOpen}
+      >
+        <div
+          className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+        <aside
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mobile navigation"
+          className={cn(
+            "gv-mobile-drawer absolute bottom-0 left-0 right-0 max-h-[82dvh] overflow-y-auto rounded-t-[26px] border-t border-[var(--border)] bg-[var(--surface)] px-4 pt-3 pb-[calc(20px+env(safe-area-inset-bottom))] shadow-2xl transition-transform duration-250 ease-out",
+            mobileMenuOpen ? "translate-y-0" : "translate-y-full"
+          )}
+        >
+          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)]" />
+          <div className="mb-3 flex items-center justify-between px-1">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--text)] text-[var(--bg)]">
+                <Gamepad2 className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-extrabold text-[var(--text)]">GameVault</p>
+                {data && (
+                  <p className="truncate text-[11px] text-[var(--text-muted)]">
+                    @{data.profile.username}
+                  </p>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(false)}
+              aria-label="Close navigation menu"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            {NAV_ITEMS.map((item) => {
+              const active =
+                item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "flex items-center gap-2.5 rounded-2xl border px-3 py-3 text-sm font-semibold transition-colors",
+                    active
+                      ? "border-[var(--accent)]/25 bg-[var(--accent-soft)] text-[var(--accent)]"
+                      : "border-[var(--border)] bg-[var(--surface-subtle)]/50 text-[var(--text-secondary)] hover:text-[var(--text)]"
+                  )}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </Link>
+              );
+            })}
+          </div>
+
+          {data?.connectedAccounts && (
+            <div className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)]/55 p-3">
+              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--text-muted)]">
+                Connected accounts
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {(["psn", "xbox"] as const).map((slug) => {
+                  const account = data.connectedAccounts.find((c) => c.platformSlug === slug);
+                  const connected = account?.status === "connected";
+                  return (
+                    <div
+                      key={slug}
+                      className="flex items-center gap-2 rounded-xl bg-[var(--surface)] px-2.5 py-2 border border-[var(--border)]/70"
+                    >
+                      <span
+                        className={cn(
+                          "h-2 w-2 shrink-0 rounded-full",
+                          connected ? "bg-emerald-500" : "bg-[var(--text-muted)]/50"
+                        )}
+                      />
+                      <span className="truncate text-xs font-semibold text-[var(--text)]">
+                        {slug === "psn" ? "PlayStation" : "Xbox"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              void handleLogout();
+            }}
+            className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl border border-red-200 bg-red-50 py-3 text-sm font-semibold text-red-600 dark:border-red-900/70 dark:bg-red-950/40 dark:text-red-400 cursor-pointer"
+          >
+            <LogOut className="h-4 w-4" />
+            <span>Sign out</span>
+          </button>
+        </aside>
+      </div>
     </div>
   );
 }

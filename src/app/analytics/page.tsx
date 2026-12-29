@@ -21,7 +21,14 @@ import {
   Skeleton,
   SourceBadge,
 } from "@/components/ui/primitives";
-import { cn, formatHours, formatMinutes } from "@/lib/utils";
+import { buildDailyActivityItems } from "@/lib/data/selectors";
+import { cn, formatHours, formatMinutes, localDateKey } from "@/lib/utils";
+
+function matchesPlatform(slug: string, filter: "all" | "ps" | "xbox"): boolean {
+  if (filter === "ps") return slug === "ps5" || slug === "ps4";
+  if (filter === "xbox") return slug === "xbox-series-x" || slug === "xbox-one";
+  return true;
+}
 
 export default function AnalyticsPage() {
   const { data, loading } = useGameVault();
@@ -42,36 +49,29 @@ export default function AnalyticsPage() {
       ? "0000-01-01"
       : (() => {
           const d = new Date();
-          d.setDate(d.getDate() - Number(rangeDays));
-          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+          d.setDate(d.getDate() - (Number(rangeDays) - 1));
+          return localDateKey(d);
         })();
 
-  const filteredSnaps = data.playtimeSnapshots.filter((s) => {
-    if (s.snapshotDate < cutoffIso) return false;
-    if (platformFilter === "ps" && s.platformSlug !== "ps5" && s.platformSlug !== "ps4")
-      return false;
-    if (
-      platformFilter === "xbox" &&
-      s.platformSlug !== "xbox-series-x" &&
-      s.platformSlug !== "xbox-one"
-    )
-      return false;
-    return true;
+  // Single canonical, non-double-counted daily activity list in local calendar dates.
+  const allDailyItems = buildDailyActivityItems({
+    playSessions: data.playSessions,
+    playtimeSnapshots: data.playtimeSnapshots,
+    userGames: data.userGames,
   });
 
-  const totalRangeMinutes = filteredSnaps.reduce((s, x) => s + x.deltaMinutes, 0) + data.playSessions.filter((session) => session.startedAt.slice(0, 10) >= cutoffIso && (platformFilter === "all" || (platformFilter === "ps" ? session.platformSlug === "ps5" || session.platformSlug === "ps4" : session.platformSlug === "xbox-series-x" || session.platformSlug === "xbox-one"))).reduce((sum, session) => sum + session.durationSeconds / 60, 0);
+  const platformDailyItems = allDailyItems.filter((item) =>
+    matchesPlatform(item.platformSlug, platformFilter)
+  );
+
+  const rangeItems = platformDailyItems.filter((item) => item.date >= cutoffIso);
+
   const filteredSessions = data.playSessions.filter((s) => {
-    if (s.startedAt.slice(0, 10) < cutoffIso) return false;
-    if (platformFilter === "ps" && s.platformSlug !== "ps5" && s.platformSlug !== "ps4")
-      return false;
-    if (
-      platformFilter === "xbox" &&
-      s.platformSlug !== "xbox-series-x" &&
-      s.platformSlug !== "xbox-one"
-    )
-      return false;
-    return true;
+    if (localDateKey(s.startedAt) < cutoffIso) return false;
+    return matchesPlatform(s.platformSlug, platformFilter);
   });
+
+  const totalRangeMinutes = rangeItems.reduce((sum, item) => sum + item.minutes, 0);
   const avgSessionMin =
     filteredSessions.length > 0
       ? Math.round(
@@ -80,71 +80,88 @@ export default function AnalyticsPage() {
         )
       : 0;
 
-  // Daily trend
+  // Daily trend (uses local YYYY-MM-DD keys from canonical items; no double-counting).
   const dailyMap = new Map<string, number>();
-  for (const s of filteredSnaps) {
-    dailyMap.set(s.snapshotDate, (dailyMap.get(s.snapshotDate) ?? 0) + s.deltaMinutes);
+  for (const item of rangeItems) {
+    dailyMap.set(item.date, (dailyMap.get(item.date) ?? 0) + item.minutes);
   }
-  for (const session of filteredSessions) {
-    const day = session.startedAt.slice(0, 10);
-    dailyMap.set(day, (dailyMap.get(day) ?? 0) + session.durationSeconds / 60);
-  }
-  const trendData = Array.from(dailyMap.entries())
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([date, mins]) => ({
-      date: date.slice(5),
-      hours: Number((mins / 60).toFixed(1)),
-    }));
 
-  // Most active days of week
+  const trendData = (() => {
+    if (rangeDays !== "all") {
+      const days = Number(rangeDays);
+      const today = new Date();
+      return Array.from({ length: days }, (_, idx) => {
+        const d = new Date(today);
+        d.setDate(today.getDate() - (days - 1 - idx));
+        const key = localDateKey(d);
+        const mins = dailyMap.get(key) ?? 0;
+        return {
+          date: key.slice(5),
+          fullDate: key,
+          hours: Number((mins / 60).toFixed(2)),
+        };
+      });
+    }
+    return Array.from(dailyMap.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([date, mins]) => ({
+        date: date.slice(5),
+        fullDate: date,
+        hours: Number((mins / 60).toFixed(2)),
+      }));
+  })();
+
+  // Most active days of week (noon local avoids DST midnight shifts).
   const dowLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const dowTotals = [0, 0, 0, 0, 0, 0, 0];
-  for (const s of filteredSnaps) {
-    const idx = new Date(`${s.snapshotDate}T12:00:00`).getDay();
-    dowTotals[idx] = (dowTotals[idx] ?? 0) + s.deltaMinutes;
-  }
-  for (const session of filteredSessions) {
-    const idx = new Date(`${session.startedAt.slice(0, 10)}T12:00:00`).getDay();
-    dowTotals[idx] = (dowTotals[idx] ?? 0) + session.durationSeconds / 60;
+  for (const item of rangeItems) {
+    const idx = new Date(`${item.date}T12:00:00`).getDay();
+    dowTotals[idx] = (dowTotals[idx] ?? 0) + item.minutes;
   }
   const dowData = dowLabels.map((day, idx) => ({
     day,
-    hours: Number(((dowTotals[idx] ?? 0) / 60).toFixed(1)),
+    hours: Number(((dowTotals[idx] ?? 0) / 60).toFixed(2)),
   }));
-  const peakDay = [...dowData].sort((a, b) => b.hours - a.hours)[0]?.day ?? "—";
+  const topDow = [...dowData].sort((a, b) => b.hours - a.hours)[0];
+  const peakDay = topDow && topDow.hours > 0 ? topDow.day : "—";
 
   // Genre distribution uses activity within the same selected date/platform scope.
   const activityByGame = new Map<string, number>();
-  for (const snapshot of filteredSnaps) {
-    const userGame = data.userGames.find((record) => record.id === snapshot.userGameId);
-    if (userGame) activityByGame.set(userGame.gameId, (activityByGame.get(userGame.gameId) ?? 0) + snapshot.deltaMinutes);
-  }
-  for (const session of filteredSessions) {
-    activityByGame.set(session.gameId, (activityByGame.get(session.gameId) ?? 0) + session.durationSeconds / 60);
+  for (const item of rangeItems) {
+    activityByGame.set(
+      item.gameId,
+      (activityByGame.get(item.gameId) ?? 0) + item.minutes
+    );
   }
   const genreMap = new Map<string, number>();
   for (const entry of data.unifiedLibrary) {
     const mins = activityByGame.get(entry.game.id) ?? 0;
     if (mins <= 0) continue;
-    for (const genre of entry.game.genres) genreMap.set(genre, (genreMap.get(genre) ?? 0) + mins);
+    for (const genre of entry.game.genres) {
+      genreMap.set(genre, (genreMap.get(genre) ?? 0) + mins);
+    }
   }
   const genreData = Array.from(genreMap.entries())
     .sort((a, b) => b[1] - a[1])
     .slice(0, 6)
     .map(([genre, mins]) => ({ genre, hours: Number((mins / 60).toFixed(1)) }));
 
-  // 90-day calendar heatmap — local dates
+  // 12-week (84-day) calendar heatmap — always shows full 12 weeks for the selected platform filter.
+  const calendarTotals = new Map<string, number>();
+  for (const item of platformDailyItems) {
+    calendarTotals.set(item.date, (calendarTotals.get(item.date) ?? 0) + item.minutes);
+  }
   const calendarDays = Array.from({ length: 84 }, (_, idx) => {
     const d = new Date();
     d.setDate(d.getDate() - (83 - idx));
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    const mins = filteredSnaps
-      .filter((s) => s.snapshotDate === key)
-      .reduce((sum, s) => sum + s.deltaMinutes, 0) + filteredSessions
-      .filter((session) => session.startedAt.slice(0, 10) === key)
-      .reduce((sum, session) => sum + session.durationSeconds / 60, 0);
-    return { date: key, mins };
+    const key = localDateKey(d);
+    return { date: key, mins: Math.round(calendarTotals.get(key) ?? 0) };
   });
+
+  const cumulativeMinutes = data.summary.totalPlaytimeMinutes;
+  const totalLoggedDailyMinutes = allDailyItems.reduce((sum, item) => sum + item.minutes, 0);
+  const hasHistoricalGap =
+    cumulativeMinutes > 0 && totalLoggedDailyMinutes < cumulativeMinutes * 0.9;
 
   const palette = ["#1d3557", "#0052cc", "#107c41", "#b78b2e", "#8a3333", "#5c5952"];
 
@@ -204,6 +221,19 @@ export default function AnalyticsPage() {
           </p>
         </Card>
       </div>
+
+      {/* Historical data honesty notice */}
+      {hasHistoricalGap && (
+        <Card className="p-4 border-amber-200/80 dark:border-amber-900/60 bg-amber-50/50 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200">
+          Your library holds{" "}
+          <strong className="font-mono">{formatHours(cumulativeMinutes)}</strong> total
+          playtime, while{" "}
+          <strong className="font-mono">{formatHours(totalLoggedDailyMinutes)}</strong> is
+          attributed to specific calendar days. PlayStation and Xbox APIs only return
+          cumulative totals, so historical daily dates are never fabricated — new deltas
+          appear on the day you sync or log sessions.
+        </Card>
+      )}
 
       {/* Playtime Trend */}
       <Card>
@@ -339,6 +369,11 @@ export default function AnalyticsPage() {
             );
           })}
         </div>
+        {calendarDays.every((d) => d.mins === 0) && (
+          <p className="mt-3 text-xs text-[var(--text-muted)]">
+            No daily snapshots or tracked sessions recorded in the last 12 weeks for this filter. Cumulative platform totals are not distributed across past dates.
+          </p>
+        )}
       </Card>
 
       {/* Data Source Breakdown */}

@@ -3,6 +3,7 @@ import { mutateDb } from "@/lib/data/store";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSessionSchema } from "@/lib/security/validation";
+import { localDateKey } from "@/lib/utils";
 import type { PlaySession } from "@/types/gamevault";
 
 export async function POST(req: NextRequest) {
@@ -23,6 +24,11 @@ export async function POST(req: NextRequest) {
 
   const input = parsed.data;
   const addedMinutes = Math.max(1, Math.round(input.durationSeconds / 60));
+  const timeZone =
+    req.headers.get("x-user-timezone")?.trim() ||
+    process.env.GAMEVAULT_TIMEZONE?.trim() ||
+    undefined;
+  const snapshotSource = input.source;
 
   // --- Supabase mode ---
   const supabase = await createSupabaseServerClient();
@@ -96,14 +102,14 @@ export async function POST(req: NextRequest) {
       console.error("[Sessions] user_games update error:", updateError);
     }
 
-    // Upsert a playtime snapshot for today.
-    const dateKey = (input.endedAt ?? now).slice(0, 10);
+    // Upsert a playtime snapshot for the session's local calendar day.
+    const dateKey = localDateKey(input.startedAt, timeZone);
     const { data: existingSnap } = await admin
       .from("playtime_snapshots")
       .select("id, delta_minutes, total_minutes")
       .eq("user_game_id", input.userGameId)
       .eq("snapshot_date", dateKey)
-      .eq("source", "session_tracker")
+      .eq("source", snapshotSource)
       .maybeSingle();
 
     if (existingSnap) {
@@ -122,7 +128,7 @@ export async function POST(req: NextRequest) {
         snapshot_date: dateKey,
         total_minutes: newSessionMinutes,
         delta_minutes: addedMinutes,
-        source: "session_tracker",
+        source: snapshotSource,
       });
     }
 
@@ -156,12 +162,12 @@ export async function POST(req: NextRequest) {
     if (userGame.status === "backlog") userGame.status = "playing";
     userGame.updatedAt = new Date().toISOString();
 
-    const dateKey = (newSession.endedAt ?? newSession.startedAt).slice(0, 10);
+    const dateKey = localDateKey(newSession.startedAt, timeZone);
     const existingSnap = db.playtimeSnapshots.find(
       (s) =>
         s.userGameId === userGame.id &&
         s.snapshotDate === dateKey &&
-        s.source === "session_tracker"
+        s.source === snapshotSource
     );
     if (existingSnap) {
       existingSnap.deltaMinutes += addedMinutes;
@@ -179,7 +185,7 @@ export async function POST(req: NextRequest) {
           userGame.manualPlaytimeMinutes +
           userGame.importedPlaytimeMinutes,
         deltaMinutes: addedMinutes,
-        source: "session_tracker",
+        source: snapshotSource,
       });
     }
 

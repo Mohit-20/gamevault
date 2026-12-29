@@ -3,6 +3,8 @@ import {
   formatHours,
   formatMinutes,
   formatTimer,
+  getSafeNextPath,
+  localDateKey,
   parseIsoDurationToMinutes,
 } from "@/lib/utils";
 import { decryptSecret, encryptSecret, maskToken } from "@/lib/security/crypto";
@@ -14,6 +16,7 @@ import {
 } from "@/lib/security/validation";
 import { parsePlaytimeCsv } from "@/lib/integrations/xbox";
 import {
+  buildDailyActivityItems,
   buildLeaderboard,
   buildUnifiedLibrary,
   computeDashboardSummary,
@@ -135,10 +138,6 @@ Starfield,xbox,1800,paused`;
 });
 
 describe("Unified Library, Accuracy & Analytics", () => {
-  // Helper: build a local YYYY-MM-DD string the same way selectors.ts does.
-  const localDateKey = (d: Date) =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-
   it("localDateKey matches today regardless of UTC offset", () => {
     const now = new Date();
     const local = localDateKey(now);
@@ -150,30 +149,104 @@ describe("Unified Library, Accuracy & Analytics", () => {
     );
   });
 
-  it("localDateKey does not shift date near midnight UTC+5:30", () => {
-    // Simulate 00:30 local in UTC+5:30 = 19:00 UTC previous day
-    // toISOString() would give yesterday; localDateKey must give today.
-    const localMidnight = new Date();
-    localMidnight.setHours(0, 30, 0, 0); // 00:30 local
-    const local = localDateKey(localMidnight);
-    const utcShifted = localMidnight.toISOString().slice(0, 10);
-    // In UTC+5:30 these will differ; in UTC they may be equal.
-    // Either way, localDateKey must equal the JS local date.
-    expect(local).toBe(
-      `${localMidnight.getFullYear()}-${String(localMidnight.getMonth() + 1).padStart(2, "0")}-${String(localMidnight.getDate()).padStart(2, "0")}`
-    );
-    // Confirm the UTC string is NOT used (it may differ)
-    void utcShifted; // acknowledged
+  it("localDateKey resolves UTC timestamps correctly in Asia/Kolkata (UTC+5:30)", () => {
+    // 2026-12-26T19:30:00Z is Sunday 2026-12-27 01:00 IST.
+    expect(localDateKey("2026-12-26T19:30:00.000Z", "Asia/Kolkata")).toBe("2026-12-27");
+    // 2026-12-26T17:00:00Z is Saturday 2026-12-26 22:30 IST.
+    expect(localDateKey("2026-12-26T17:00:00.000Z", "Asia/Kolkata")).toBe("2026-12-26");
   });
 
-  it("localDateKey does not shift date near midnight UTC-8", () => {
-    // Simulate 23:45 local in UTC-8 = 07:45 UTC next day
-    const localLateNight = new Date();
-    localLateNight.setHours(23, 45, 0, 0);
-    const local = localDateKey(localLateNight);
-    expect(local).toBe(
-      `${localLateNight.getFullYear()}-${String(localLateNight.getMonth() + 1).padStart(2, "0")}-${String(localLateNight.getDate()).padStart(2, "0")}`
+  it("localDateKey resolves UTC timestamps correctly in America/Los_Angeles (UTC-8)", () => {
+    // 2026-12-27T07:45:00Z is Saturday 2026-12-26 23:45 PST.
+    expect(localDateKey("2026-12-27T07:45:00.000Z", "America/Los_Angeles")).toBe("2026-12-26");
+    // Bare YYYY-MM-DD strings must never shift across timezones.
+    expect(localDateKey("2026-12-26", "America/Los_Angeles")).toBe("2026-12-26");
+  });
+
+  it("buildDailyActivityItems avoids double-counting play_sessions and matching snapshots", () => {
+    const items = buildDailyActivityItems(
+      {
+        userGames: [
+          {
+            id: "ug-1",
+            userId: "u-1",
+            gameId: "g-1",
+            platformSlug: "ps5",
+            status: "playing",
+            syncedPlaytimeMinutes: 600,
+            sessionPlaytimeMinutes: 90,
+            manualPlaytimeMinutes: 0,
+            importedPlaytimeMinutes: 0,
+            primarySource: "platform_sync",
+            lastPlayedAt: "2026-12-26T17:00:00.000Z",
+            completedAt: null,
+            personalRating: null,
+            priority: 3,
+            notes: null,
+            playCount: 1,
+            isPlaytimeIncomplete: false,
+            updatedAt: "2026-12-26T17:00:00.000Z",
+            createdAt: "2026-12-20T00:00:00.000Z",
+          },
+        ],
+        playSessions: [
+          {
+            id: "ses-1",
+            userId: "u-1",
+            userGameId: "ug-1",
+            gameId: "g-1",
+            platformSlug: "ps5",
+            startedAt: "2026-12-26T19:00:00.000Z", // 2026-12-27 in IST
+            endedAt: "2026-12-26T20:30:00.000Z",
+            durationSeconds: 5400, // 90 min
+            pausedSeconds: 0,
+            state: "completed",
+            notes: null,
+            source: "session_tracker",
+          },
+        ],
+        playtimeSnapshots: [
+          // Matching session_tracker snapshot (must NOT be double-counted!)
+          {
+            id: "snap-1",
+            userId: "u-1",
+            userGameId: "ug-1",
+            platformSlug: "ps5",
+            snapshotDate: "2026-12-27",
+            totalMinutes: 90,
+            deltaMinutes: 90,
+            source: "session_tracker",
+          },
+          // Independent platform_sync delta (MUST be included!)
+          {
+            id: "snap-2",
+            userId: "u-1",
+            userGameId: "ug-1",
+            platformSlug: "ps5",
+            snapshotDate: "2026-12-26",
+            totalMinutes: 600,
+            deltaMinutes: 120,
+            source: "platform_sync",
+          },
+        ],
+      },
+      "Asia/Kolkata"
     );
+
+    const total = items.reduce((sum, item) => sum + item.minutes, 0);
+    expect(total).toBe(210); // 90m session + 120m platform_sync delta (NOT 300m!)
+    expect(items.find((i) => i.source === "session_tracker")?.date).toBe("2026-12-27");
+    expect(items.find((i) => i.source === "platform_sync")?.date).toBe("2026-12-26");
+  });
+
+  it("validates login next redirect paths safely", () => {
+    expect(getSafeNextPath("/library")).toBe("/library");
+    expect(getSafeNextPath("/analytics?range=30")).toBe("/analytics?range=30");
+    expect(getSafeNextPath("https://evil.com")).toBe("/");
+    expect(getSafeNextPath("//evil.com")).toBe("/");
+    expect(getSafeNextPath("/\\evil.com")).toBe("/");
+    expect(getSafeNextPath("/auth/login")).toBe("/");
+    expect(getSafeNextPath(null)).toBe("/");
   });
 
   it("starts with no fabricated games or player history", () => {

@@ -1,11 +1,80 @@
-import { getUserGamePlaytimeBreakdown } from "@/lib/utils";
+import { getUserGamePlaytimeBreakdown, localDateKey, localMonthKey } from "@/lib/utils";
 import type {
   DataSource,
   GameStatus,
   LeaderboardEntry,
   LocalDatabase,
+  PlatformSlug,
   UnifiedGameEntry,
 } from "@/types/gamevault";
+
+export interface DailyActivityItem {
+  date: string; // YYYY-MM-DD in consistent local timezone
+  userGameId: string;
+  gameId: string;
+  platformSlug: PlatformSlug;
+  minutes: number;
+  source: DataSource;
+}
+
+/**
+ * Canonical, non-double-counted daily activity timeline.
+ *
+ * Strategy:
+ * - For `session_tracker` and `manual`, `play_sessions` are the source of truth
+ *   using each session's real `startedAt` timestamp converted to local calendar date.
+ * - For `platform_sync` and `imported`, forward-only `playtime_snapshots` deltas are used.
+ * - Legacy/seed `session_tracker` or `manual` snapshots that have no corresponding
+ *   `play_sessions` rows for the same `(userGameId, date, source)` are included without
+ *   double-counting sessions that already exist.
+ * - Cumulative `user_games` totals are NEVER spread across fabricated historical days.
+ */
+export function buildDailyActivityItems(
+  db: Pick<LocalDatabase, "playSessions" | "playtimeSnapshots" | "userGames">,
+  timeZone?: string
+): DailyActivityItem[] {
+  const gameIdByUserGameId = new Map(db.userGames.map((ug) => [ug.id, ug.gameId]));
+  const items: DailyActivityItem[] = [];
+  const coveredSessionKeys = new Set<string>();
+
+  for (const session of db.playSessions) {
+    const minutes = Math.max(0, session.durationSeconds / 60);
+    if (minutes <= 0) continue;
+    const date = localDateKey(session.startedAt, timeZone);
+    coveredSessionKeys.add(`${session.userGameId}:${date}:${session.source}`);
+    items.push({
+      date,
+      userGameId: session.userGameId,
+      gameId: session.gameId,
+      platformSlug: session.platformSlug,
+      minutes,
+      source: session.source,
+    });
+  }
+
+  for (const snap of db.playtimeSnapshots) {
+    if (snap.deltaMinutes <= 0) continue;
+    const date = localDateKey(snap.snapshotDate, timeZone);
+    if (
+      (snap.source === "session_tracker" || snap.source === "manual") &&
+      coveredSessionKeys.has(`${snap.userGameId}:${date}:${snap.source}`)
+    ) {
+      continue;
+    }
+    const gameId = gameIdByUserGameId.get(snap.userGameId);
+    if (!gameId) continue;
+    items.push({
+      date,
+      userGameId: snap.userGameId,
+      gameId,
+      platformSlug: snap.platformSlug,
+      minutes: snap.deltaMinutes,
+      source: snap.source,
+    });
+  }
+
+  return items;
+}
 
 const STATUS_PRIORITY: Record<GameStatus, number> = {
   playing: 1,
@@ -193,46 +262,63 @@ export function computeDashboardSummary(db: LocalDatabase) {
     sourceTotals.imported += b.bySource.imported;
   }
 
-  // Last 7 days daily chart — use local calendar dates, not UTC
+  // Last 7 days daily chart — canonical non-double-counted local calendar dates
+  const dailyItems = buildDailyActivityItems(db);
   const today = new Date();
-  const localDateKey = (d: Date) =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const weeklyActivity = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(today);
     d.setDate(today.getDate() - (6 - i));
     const key = localDateKey(d);
     const label = d.toLocaleDateString("en-US", { weekday: "short" });
-    const daySnaps = db.playtimeSnapshots.filter((s) => s.snapshotDate === key);
-    const ps = daySnaps
-      .filter((s) => s.platformSlug === "ps5" || s.platformSlug === "ps4")
-      .reduce((sum, s) => sum + s.deltaMinutes, 0);
-    const xbox = daySnaps
-      .filter((s) => s.platformSlug === "xbox-series-x" || s.platformSlug === "xbox-one")
-      .reduce((sum, s) => sum + s.deltaMinutes, 0);
-    return { date: key, label, psHours: Number((ps / 60).toFixed(1)), xboxHours: Number((xbox / 60).toFixed(1)), totalMinutes: ps + xbox };
+    const dayItems = dailyItems.filter((item) => item.date === key);
+    const ps = dayItems
+      .filter((item) => item.platformSlug === "ps5" || item.platformSlug === "ps4")
+      .reduce((sum, item) => sum + item.minutes, 0);
+    const xbox = dayItems
+      .filter((item) => item.platformSlug === "xbox-series-x" || item.platformSlug === "xbox-one")
+      .reduce((sum, item) => sum + item.minutes, 0);
+    const other = dayItems
+      .filter(
+        (item) =>
+          item.platformSlug !== "ps5" &&
+          item.platformSlug !== "ps4" &&
+          item.platformSlug !== "xbox-series-x" &&
+          item.platformSlug !== "xbox-one"
+      )
+      .reduce((sum, item) => sum + item.minutes, 0);
+    return {
+      date: key,
+      label,
+      psHours: Number((ps / 60).toFixed(1)),
+      xboxHours: Number((xbox / 60).toFixed(1)),
+      totalMinutes: Math.round(ps + xbox + other),
+    };
   });
 
-  // Last 30 days grouped into 4 weeks — use local calendar dates
+  // Last 28 days grouped into 4 weeks — canonical local calendar dates
   const monthlyActivity = Array.from({ length: 4 }, (_, w) => {
     const startDaysAgo = (3 - w) * 7 + 6;
     const endDaysAgo = (3 - w) * 7;
     let ps = 0;
     let xbox = 0;
+    let other = 0;
     for (let i = startDaysAgo; i >= endDaysAgo; i--) {
       const d = new Date(today);
       d.setDate(today.getDate() - i);
       const key = localDateKey(d);
-      for (const s of db.playtimeSnapshots) {
-        if (s.snapshotDate !== key) continue;
-        if (s.platformSlug === "ps5" || s.platformSlug === "ps4") ps += s.deltaMinutes;
-        else if (s.platformSlug === "xbox-series-x" || s.platformSlug === "xbox-one") xbox += s.deltaMinutes;
+      for (const item of dailyItems) {
+        if (item.date !== key) continue;
+        if (item.platformSlug === "ps5" || item.platformSlug === "ps4") ps += item.minutes;
+        else if (item.platformSlug === "xbox-series-x" || item.platformSlug === "xbox-one")
+          xbox += item.minutes;
+        else other += item.minutes;
       }
     }
     return {
       label: w === 3 ? "This week" : `${3 - w}w ago`,
       psHours: Number((ps / 60).toFixed(1)),
       xboxHours: Number((xbox / 60).toFixed(1)),
-      totalMinutes: ps + xbox,
+      totalMinutes: Math.round(ps + xbox + other),
     };
   });
 
@@ -302,11 +388,13 @@ export function computeDashboardSummary(db: LocalDatabase) {
 }
 
 export function buildLeaderboard(db: LocalDatabase): LeaderboardEntry[] {
-  const month = new Date().toISOString().slice(0, 7);
+  const month = localMonthKey();
   const currentMonthStart = `${month}-01`;
-  const monthlyMinutes = db.playtimeSnapshots
-    .filter((s) => s.snapshotDate >= currentMonthStart)
-    .reduce((sum, s) => sum + s.deltaMinutes, 0);
+  const monthlyMinutes = Math.round(
+    buildDailyActivityItems(db)
+      .filter((item) => item.date >= currentMonthStart)
+      .reduce((sum, item) => sum + item.minutes, 0)
+  );
   const summary = computeDashboardSummary(db);
 
   const entries: LeaderboardEntry[] = [
@@ -377,16 +465,16 @@ export function computeWrappedStats(db: LocalDatabase) {
     (a, b) => b.durationSeconds - a.durationSeconds
   )[0];
 
-  // Most active month from snapshots
+  // Most active month from canonical daily activity (non-double-counted)
   const monthMinutes = new Map<string, number>();
-  for (const s of db.playtimeSnapshots) {
-    const m = s.snapshotDate.slice(0, 7);
-    monthMinutes.set(m, (monthMinutes.get(m) ?? 0) + s.deltaMinutes);
+  for (const item of buildDailyActivityItems(db)) {
+    const m = item.date.slice(0, 7);
+    monthMinutes.set(m, (monthMinutes.get(m) ?? 0) + item.minutes);
   }
   const topMonthEntry = Array.from(monthMinutes.entries()).sort((a, b) => b[1] - a[1])[0];
   const mostActiveMonth = topMonthEntry
     ? {
-        month: new Date(`${topMonthEntry[0]}-15`).toLocaleDateString("en-US", {
+        month: new Date(`${topMonthEntry[0]}-15T12:00:00`).toLocaleDateString("en-US", {
           month: "long",
           year: "numeric",
         }),

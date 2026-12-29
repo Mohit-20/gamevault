@@ -77,9 +77,16 @@ export default function SessionsPage() {
     try {
       const now = Date.now();
       const startedAt = new Date(now - mins * 60_000).toISOString();
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      try {
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (tz) headers["x-user-timezone"] = tz;
+      } catch {
+        // Ignore missing Intl timezone
+      }
       const res = await fetch("/api/sessions", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           userGameId: selectedRecord.id,
           gameId: selectedRecord.gameId,
@@ -103,7 +110,14 @@ export default function SessionsPage() {
   };
 
   const deleteSession = async (id: string) => {
-    const res = await fetch(`/api/sessions/${id}`, { method: "DELETE" });
+    const headers: Record<string, string> = {};
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (tz) headers["x-user-timezone"] = tz;
+    } catch {
+      // Ignore missing Intl timezone
+    }
+    const res = await fetch(`/api/sessions/${id}`, { method: "DELETE", headers });
     if (res.ok) {
       toast("Session removed.");
       await refresh();

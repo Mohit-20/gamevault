@@ -3,9 +3,9 @@
 **Original fix date:** 2026-12-29
 **Follow-up fix date:** 2026-12-29
 **Branch:** `gamevault-bugfix`
-**Total fixes applied:** 19
-**Runtime tested:** No — static code edits only. All fixes require `npm run dev` to validate.
-**Last updated:** Added coding guidelines rule file + security scan findings (session 3). Fixed 2 recurring TS build errors (session 4).
+**Total fixes applied:** 37 (sessions 1–7)
+**Runtime tested:** No — Node.js/npm/`node_modules` and live Supabase/PSN/OpenXBL credentials are unavailable in this environment. All code fixes are marked `FIXED — TESTING PENDING` and require `npm run typecheck`, `npm test`, `npm run build`, and live verification.
+**Last updated:** Session 7 — full audit and completion of interrupted bug fixes (analytics aggregation/timezone, sync job lifecycle, mobile responsiveness & drawer nav, CSV import, account reset, friends PostgREST join & leaderboard stats, Next.js 16 `proxy.ts`, login `?next=` validation, `0003` view security).
 
 ---
 
@@ -264,6 +264,108 @@ WHERE status = 'running'
 
 ---
 
+## Part B6 — Session 7 — Resumed Audit & Outstanding Fixes
+
+All prior claims were audited directly against source code. Items below use the required statuses: `FIXED — TESTING PENDING`, `VERIFIED — TEST PASSED`, `PARTIALLY FIXED`, `NOT FIXED`, or `BLOCKED`. Because Node.js/npm/`node_modules` and database access are unavailable in this environment, **no runtime or build test could be executed**, so no item is marked `VERIFIED — TEST PASSED`.
+
+### Corrections to Earlier Summary Claims
+- **Fix 1 (`src/middleware.ts`) vs Next.js 16:** `package.json` specifies `"next": "^16.5.3"`. In Next.js 16, `middleware.ts` is deprecated and renamed to `proxy.ts` exporting `proxy()` (Node.js runtime). Session 4 deleted `src/proxy.ts` only because *both* files existed simultaneously. Replaced by **Fix 27** (`src/proxy.ts` only).
+- **Fix 24 (PSN sync `snapshot_date`):** Using `new Date()` local getters on a Vercel serverless server still returns **UTC**, not the user's local calendar day. Replaced by **Fix 29** (explicit `x-user-timezone` header / `GAMEVAULT_TIMEZONE` env with `Intl.DateTimeFormat`).
+- **Fix 19/20 (Friends PostgREST join):** Typing `requester`/`addressee` as arrays and accessing `[0]` silently yielded `undefined` at runtime because PostgREST returns single objects for many-to-one FK joins. Fixed in **Fix 33**.
+- **Security scan note (`gamevault-provider.tsx`):** Re-reading all 408 lines of `src/components/providers/gamevault-provider.tsx` found no hardcoded credentials. That prior scan note appears inaccurate/stale.
+- **Sync jobs note:** Previously claimed stale `running` jobs could only come from old build errors. In reality, neither sync route had `maxDuration`, stale job recovery, or duplicate active-job guards, so Vercel timeouts killed execution before `catch` blocks ran. Fixed in **Fix 30**.
+
+### Fix 27 — Next.js 16 `src/proxy.ts` restored, `src/middleware.ts` removed
+**Status:** `FIXED — TESTING PENDING`
+**Bug:** `next@^16.5.3` deprecates `src/middleware.ts` in favor of `src/proxy.ts` exporting `proxy()`. Having both breaks the build.
+**Fix:** Created `src/proxy.ts` exporting `proxy()` calling `updateSession(request)` with the existing matcher config, and deleted `src/middleware.ts` so only one boundary file exists.
+**Files modified:** `src/proxy.ts` (created), `src/middleware.ts` (deleted).
+
+### Fix 28 — Analytics double-counting, UTC session slicing, and calendar consistency
+**Status:** `FIXED — TESTING PENDING`
+**Bug:**
+1. `src/app/analytics/page.tsx` summed **both** `playtimeSnapshots` and `playSessions`. Because `/api/sessions` writes to both tables, every tracked/manual session was double-counted.
+2. `analytics/page.tsx` and `/api/sessions` used `.slice(0, 10)` on UTC ISO strings, shifting late-night/early-morning sessions to the wrong calendar day (e.g. Saturday missing, Tuesday phantom).
+3. `src/lib/data/selectors.ts` (`buildLeaderboard`) used `new Date().toISOString().slice(0, 7)` (UTC) and did not share a canonical daily activity aggregator with `analytics/page.tsx`.
+4. Deleting a session (`DELETE /api/sessions/[id]`) never rolled back `playtime_snapshots`, leaving ghost activity on days whose sessions were deleted.
+5. Gaming Calendar filtered snapshots by `rangeDays` (default 30 days) even though the heading says "Last 12 Weeks".
+**Fix:**
+- Added shared `localDateKey()`, `localMonthKey()`, and `getBrowserTimeZone()` helpers in `src/lib/utils.ts`. Bare `YYYY-MM-DD` strings never shift.
+- Added canonical `buildDailyActivityItems()` in `src/lib/data/selectors.ts` using `play_sessions` as truth for `session_tracker`/`manual` and forward-only `playtime_snapshots` deltas for `platform_sync`/`imported` (deduplicating legacy snapshots without double-counting). Preserves cumulative `user_games` totals (~752h) and never invents historical daily dates.
+- Updated `computeDashboardSummary`, `buildLeaderboard`, `computeWrappedStats`, and `src/app/analytics/page.tsx` to use the canonical helper and local dates.
+- Decoupled the 12-week Gaming Calendar from `rangeDays` (keeps platform filter) and added an honest notice when cumulative platform playtime exceeds daily logged history.
+- Updated `src/app/api/sessions/route.ts` and `src/app/api/sessions/[id]/route.ts` to use `x-user-timezone` / `localDateKey()` and roll back/delete matching `playtime_snapshots` on session deletion.
+- Passed `x-user-timezone` from `gamevault-provider.tsx` and `src/app/sessions/page.tsx`.
+**Files modified:** `src/lib/utils.ts`, `src/lib/data/selectors.ts`, `src/app/analytics/page.tsx`, `src/app/api/sessions/route.ts`, `src/app/api/sessions/[id]/route.ts`, `src/components/providers/gamevault-provider.tsx`, `src/app/sessions/page.tsx`.
+
+### Fix 29 — Timezone-aware sync snapshots & Xbox delta snapshot recording
+**Status:** `FIXED — TESTING PENDING`
+**Bug:** PSN sync computed `snapshot_date` using server-local `new Date()` (UTC on Vercel), shifting activity dates for UTC+5:30/UTC-8 users. Xbox sync never recorded `playtime_snapshots` when synced playtime increased, and both sync routes overwrote `last_played_at` with `null` when omitted by the API.
+**Fix:** Added `resolveRequestTimeZone()` in `src/lib/sync/jobs.ts`. Both PSN and Xbox sync routes now use `localDateKey(new Date(), timeZone)` for `snapshot_date`, record forward-only `platform_sync` snapshot deltas when `nextMinutes > previousMinutes` (preserving existing playtime via `Math.max` and never fabricating historical days), and preserve existing `last_played_at` when null. Passed `x-user-timezone` from `src/app/settings/page.tsx`.
+**Files modified:** `src/lib/sync/jobs.ts` (created), `src/app/api/integrations/psn/sync/route.ts`, `src/app/api/integrations/xbox/sync/route.ts`, `src/app/settings/page.tsx`.
+
+### Fix 30 — Sync job lifecycle, stale job recovery, duplicate guard, Xbox dedupe
+**Status:** `FIXED — TESTING PENDING`
+**Bug:** Neither sync route set `maxDuration`, recovered abandoned `running` jobs (killed by serverless timeout before `catch`), or blocked duplicate concurrent requests — causing zombie `Running` rows and duplicate jobs. `settings/page.tsx` also read `json.job?.errorMessage` while routes returned snake_case `error_message`, hiding real error details. `xbox.ts` had a duplicate `interface OpenXblTitle` declaration.
+**Fix:**
+- Created `src/lib/sync/jobs.ts` with `STALE_SYNC_JOB_MS` (5 min), `recoverStaleSyncJobs()`, and `findActiveSyncJob()`.
+- Added `export const maxDuration = 60;` to both PSN and Xbox sync routes.
+- Before creating a new job, both routes recover stale `running` jobs as `failed` (with `finished_at`, `error_message`, and error `sync_log`) and return `409 Conflict` if a fresh job is already running.
+- Persisted `items_processed`, `items_created`, `items_updated`, `error_message`, and `finished_at` on failure using the exact `jobId`.
+- Preserved `partial` status when Xbox playtime is unavailable (not misclassified as `failed`).
+- Deduplicated Xbox games by `titleId` in `xbox/sync/route.ts` and removed duplicate `interface OpenXblTitle` in `src/lib/integrations/xbox.ts`.
+- Workspace GET (`src/app/api/workspace/route.ts`) now calls `recoverStaleSyncJobs()` so abandoned jobs clear automatically in the UI.
+- Fixed sync error toast reading in `src/app/settings/page.tsx` (`json.error ?? json.job?.error_message ?? json.job?.errorMessage`).
+**Files modified:** `src/lib/sync/jobs.ts` (created), `src/app/api/integrations/psn/sync/route.ts`, `src/app/api/integrations/xbox/sync/route.ts`, `src/lib/integrations/xbox.ts`, `src/app/api/workspace/route.ts`, `src/app/settings/page.tsx`.
+
+### Fix 31 — Responsive dashboard layout & mobile navigation drawer
+**Status:** `FIXED — TESTING PENDING`
+**Bug:** Stacked CSS override blocks in `globals.css` created horizontal overflow risks, forced `.gv-sidebar { width: 205px !important }` on tablet, gave `.gv-dashboard-hero` a single-child 2-column grid leaving empty space on tablet, hid mobile bottom nav labels in a tiny unlabelled pill, and offered no mobile way to reach Achievements, Backlog, Friends, Wrapped, or Settings. `<aside>` in `page.tsx` lacked `min-w-0`.
+**Fix:**
+- Added a consolidated responsive stability layer at the end of `src/app/globals.css`: `overflow-x: clip` on `html, body, .gv-shell`, unconditional `.gv-sidebar { display: none !important }` below 768px, fixed tablet hero grid and sidebar collapse, bounded `16:9` mobile hero artwork above readable greeting text with wrapping buttons, uniform card widths/spacing for KPIs/Continue Playing/Quick Actions/Gaming Activity/Now Playing/Connected Platforms, and visible labels in the mobile bottom bar.
+- Added `min-w-0` to `<aside>` in `src/app/page.tsx`.
+- Added a slide-up **Mobile Navigation Drawer** in `src/components/layout/app-shell.tsx` ("More" tab) exposing all 9 routes, connected account status, and Sign out with smooth transitions and Escape/backdrop dismiss.
+**Files modified:** `src/app/globals.css`, `src/app/page.tsx`, `src/components/layout/app-shell.tsx`.
+
+### Fix 32 — CSV import & account reset in Supabase mode
+**Status:** `FIXED — TESTING PENDING`
+**Bug:** `/api/import` and `/api/account/reset` only mutated the local JSON store — silently failing in Supabase mode.
+**Fix:**
+- Implemented Supabase mode in `src/app/api/import/route.ts`: resolves `platforms`, matches/creates `games`, upserts/updates `user_games.imported_playtime_minutes`, records `source: "imported"` `playtime_snapshots` only when an explicit `last_played_at` is supplied (no fabricated history). Preserves demo mode.
+- Implemented Supabase mode in `src/app/api/account/reset/route.ts`: clears only the authenticated user's owned rows in FK-safe order (`sync_logs`, `sync_jobs`, `notifications`, `reviews`, `user_achievements`, `playtime_snapshots`, `play_sessions`, `backlog`, `wishlist`, `leaderboard_entries`, `friendships`, `connected_accounts`, `user_games`) while preserving `auth.users`, `profiles`, `user_preferences`, shared catalogs, and other users. Preserves demo mode.
+- Updated Reset confirmation modal wording and toast error handling in `src/app/settings/page.tsx`.
+**Files modified:** `src/app/api/import/route.ts`, `src/app/api/account/reset/route.ts`, `src/app/settings/page.tsx`.
+
+### Fix 33 — Friends PostgREST join bug, friendship ID mismatch, leaderboard stats, & view RLS
+**Status:** `FIXED — TESTING PENDING`
+**Bug:**
+1. `friends/route.ts` and `workspace/route.ts` indexed `row.addressee[0]` / `row.requester[0]`, returning `undefined` at runtime when PostgREST returns objects for many-to-one FK joins.
+2. `social/page.tsx` passed `targetId: f.id` (profile UUID) instead of `f.friendshipId` (friendship row ID), causing accept/decline/remove to match 0 rows in Supabase mode.
+3. `workspace/route.ts` never populated `FriendProfileSummary.stats`, so friends were excluded from leaderboard rankings and Head-to-Head comparisons in Supabase mode.
+4. `0003_friends_supabase_api.sql` lacked `with (security_invoker = true)` and explicit `grant`/`revoke`.
+**Fix:**
+- Added `unwrapProfile()` handling both object and array PostgREST shapes in `friends/route.ts` and `workspace/route.ts`.
+- Updated `social/page.tsx` to pass `targetId: f.friendshipId ?? f.id` and display error toasts on failure; added fallback matching by user pair in `friends/route.ts`.
+- Added friend stats aggregation in `workspace/route.ts` respecting `visibility` (`public`/`friends`/`private`) and `user_preferences` (`show_playtime_publicly`, `show_achievements_publicly`), avoiding double-counting sessions and `session_tracker`/`manual` snapshots.
+- Updated `supabase/migrations/0003_friends_supabase_api.sql` with `with (security_invoker = true)`, `revoke all ... from anon, public`, and `grant select ... to authenticated` (**manual SQL re-run required in Supabase**).
+**Files modified:** `src/app/api/friends/route.ts`, `src/app/api/workspace/route.ts`, `src/app/social/page.tsx`, `supabase/migrations/0003_friends_supabase_api.sql`.
+
+### Fix 34 — Auth hardening: open-redirect validation & 500 redirect loop
+**Status:** `FIXED — TESTING PENDING`
+**Bug:** `login/page.tsx` redirected straight to `searchParams.get("next")` without validating against external/protocol-relative URLs. `page.tsx` redirected to `/auth/login` on *any* workspace fetch error (including 500), risking an infinite redirect loop with `proxy.ts` when authenticated.
+**Fix:**
+- Added `getSafeNextPath()` in `src/lib/utils.ts` and applied it in `src/app/auth/login/page.tsx`.
+- Exposed `errorStatus` in `src/components/providers/gamevault-provider.tsx` and restricted `src/app/page.tsx` login redirect strictly to `errorStatus === 401`, rendering a retry card for non-401 errors.
+- Audited `src/app/auth/signup/page.tsx`: confirmed it does not use `useSearchParams()`, so no Suspense crash exists.
+**Files modified:** `src/lib/utils.ts`, `src/app/auth/login/page.tsx`, `src/components/providers/gamevault-provider.tsx`, `src/app/page.tsx`.
+
+### Fix 35 — Expanded unit tests for timezone, double-counting, and safe redirects
+**Status:** `FIXED — TESTING PENDING`
+**Change:** Updated `tests/gamevault.test.ts` to import real `localDateKey`, `buildDailyActivityItems`, and `getSafeNextPath`, testing `Asia/Kolkata` (UTC+5:30), `America/Los_Angeles` (UTC-8), bare `YYYY-MM-DD` stability, non-double-counted session+snapshot totals, and malicious `next` redirect rejection. **Not executed** because Node/npm are unavailable in this environment.
+**Files modified:** `tests/gamevault.test.ts`.
+
+---
+
 ## Part C — Outstanding Tasks
 
 ### Xbox playtime investigation
@@ -275,29 +377,37 @@ WHERE status = 'running'
 - **Cannot be verified without a live OpenXBL API key and actual Xbox account.**
 
 ### CSV import — Supabase mode
-**Status:** PENDING
-**Finding:** `src/app/api/import/route.ts` only writes to local JSON store via `mutateDb`. In Supabase mode, CSV imports are silently discarded. This requires a full Supabase migration path (upsert into `games`, `user_games`, `playtime_snapshots`).
+**Status:** `FIXED — TESTING PENDING` (see Fix 32)
+**Finding:** `src/app/api/import/route.ts` now supports both Supabase and local demo modes. Requires live test with CSV rows in Supabase mode.
 
 ### Account reset — Supabase mode
-**Status:** PENDING
-**Finding:** `src/app/api/account/reset/route.ts` only resets the local JSON store. In Supabase mode, it has no effect. A proper Supabase reset would need to cascade-delete all user-owned rows (user_games, play_sessions, etc.) while preserving the auth user and profile.
+**Status:** `FIXED — TESTING PENDING` (see Fix 32)
+**Finding:** `src/app/api/account/reset/route.ts` now clears only user-owned Supabase tables in FK-safe order while preserving `auth.users`, `profiles`, `user_preferences`, and other users' data. Requires live test on a test account.
 
 ### Friends — leaderboard stats
-**Status:** PENDING
-**Finding:** `buildLeaderboard` in `src/lib/data/selectors.ts` uses `f.stats` from `FriendProfileSummary` for friend leaderboard entries. In Supabase mode, friends loaded from the `friendships` table have no `stats` field — they are excluded from the leaderboard. A separate query to aggregate friend stats from their `user_games` and `user_achievements` (respecting their privacy preferences) is needed.
+**Status:** `FIXED — TESTING PENDING` (see Fix 33)
+**Finding:** `src/app/api/workspace/route.ts` now aggregates accepted friends' stats respecting visibility and privacy flags. Requires live test with two accounts.
 
-### ~~`src/proxy.ts` cleanup~~ — RESOLVED
-**Status:** DONE (TESTING PENDING)
-**Finding:** `src/proxy.ts` was a dead file exporting `proxy()` instead of `middleware()`. Next.js on Vercel treated it as a legacy middleware file and threw a build error: *Both middleware file and proxy file are detected*.
-**Fix:** Deleted `src/proxy.ts`. Only `src/middleware.ts` remains.
+### ~~`src/proxy.ts` cleanup~~ — SUPERSEDED BY FIX 27
+**Status:** `FIXED — TESTING PENDING`
+**Finding:** Next.js 16 (`^16.5.3`) uses `src/proxy.ts` exporting `proxy()`, not `src/middleware.ts`. Removed `src/middleware.ts` and restored `src/proxy.ts` so only one boundary file exists.
 
 ### Signup page — Supabase mode
-**Status:** NEED TO VERIFY
-**Finding:** `src/app/auth/signup/page.tsx` was not audited in either phase. It likely has the same `useSearchParams` Suspense issue as the login page had before Fix 5.
+**Status:** `FIXED — TESTING PENDING` (audited; no `useSearchParams()` used)
+**Finding:** Audited `src/app/auth/signup/page.tsx`. It does not call `useSearchParams()`, so it does not require a Suspense boundary. Still needs live signup runtime test.
 
 ### Analytics page — date range filter
-**Status:** NEED TO VERIFY
-**Finding:** `src/app/analytics/page.tsx` was not audited. It reads from `data.playtimeSnapshots` which is now correctly loaded from Supabase (Fix 14). Charts should populate correctly but this has not been runtime-verified.
+**Status:** `FIXED — TESTING PENDING` (see Fix 28)
+**Finding:** Audited and rebuilt `src/app/analytics/page.tsx` on top of canonical `buildDailyActivityItems()` and `localDateKey()`. Eliminated double-counting and UTC shifts. Needs live browser test.
+
+### Tests Not Executed in This Environment
+- `npm run typecheck` — **BLOCKED** (`node`/`npm`/`node_modules` not installed in sandbox)
+- `npm test` — **BLOCKED** (`vitest`/`node` not installed in sandbox)
+- `npm run build` — **BLOCKED** (`next`/`node` not installed in sandbox)
+- Live Supabase persistence tests (sessions, CSV import, reset, friends, leaderboard) — **BLOCKED** (no DB access / credentials)
+- Live PSN & OpenXBL sync tests — **BLOCKED** (no NPSSO / OpenXBL key in environment)
+- Browser visual QA at desktop/tablet/mobile widths — **BLOCKED** (no running dev server)
+- Manual SQL migration re-run for hardened `0003_friends_supabase_api.sql` — **ACTION REQUIRED BY USER** in Supabase SQL editor.
 
 ---
 
@@ -337,10 +447,19 @@ WHERE status = 'running'
 | 23 | Analytics page cutoff + heatmap UTC→local date fix | DONE (TESTING PENDING) |
 | 24 | PSN sync `snapshot_date` UTC→local date fix | DONE (TESTING PENDING) |
 | 25 | Dashboard mobile layout conflicting grid rule | DONE (TESTING PENDING) |
-| 26 | Timezone midnight tests added | DONE |
-| — | Stale sync jobs cleanup | MANUAL SQL REQUIRED |
+| 26 | Timezone midnight tests added (updated in Fix 35) | `FIXED — TESTING PENDING` |
+| 27 | Next.js 16 `src/proxy.ts` restored; `src/middleware.ts` deleted | `FIXED — TESTING PENDING` |
+| 28 | Analytics double-counting, UTC session dates, session-delete snapshot rollback, 12-week calendar | `FIXED — TESTING PENDING` |
+| 29 | Timezone-aware PSN/Xbox snapshot dates & Xbox playtime delta snapshots | `FIXED — TESTING PENDING` |
+| 30 | Sync job lifecycle (`maxDuration`, stale recovery, 409 dedupe guard, Xbox title dedupe, toast fix) | `FIXED — TESTING PENDING` |
+| 31 | Responsive dashboard layout fixes & mobile navigation drawer | `FIXED — TESTING PENDING` |
+| 32 | CSV import & account reset implemented for Supabase mode | `FIXED — TESTING PENDING` |
+| 33 | Friends PostgREST join fix, `friendshipId` fix, leaderboard stats, `0003` view `security_invoker` | `FIXED — TESTING PENDING` |
+| 34 | Login `next` open-redirect validation & 401-only root redirect | `FIXED — TESTING PENDING` |
+| 35 | Real unit tests for timezone, double-counting, and `getSafeNextPath` | `FIXED — TESTING PENDING` |
+| — | Stale sync jobs cleanup (auto-recovered on sync/workspace load; manual SQL still optional) | `FIXED — TESTING PENDING` |
 | — | `.amazonq/rules/coding-guidelines.md` created | DONE |
-| — | Security scan — hardcoded credentials (`gamevault-provider.tsx`) | DEFERRED |
+| — | Security scan — hardcoded credentials (`gamevault-provider.tsx`) | NOT REPRODUCED IN AUDIT |
 | — | Security scan — SSRF (`xbox.ts`) | DEFERRED |
 | — | Security scan — XSS (`workspace/route.ts`, `reviews/route.ts`) | DEFERRED |
 | — | Security scan — log injection (8 files) | DEFERRED |

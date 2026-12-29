@@ -7,9 +7,16 @@ import {
   type PsnStoredCredentials,
 } from "@/lib/integrations/psn";
 import { decryptSecret, encryptSecret } from "@/lib/security/crypto";
-import { slugify } from "@/lib/utils";
+import {
+  findActiveSyncJob,
+  recoverStaleSyncJobs,
+  resolveRequestTimeZone,
+} from "@/lib/sync/jobs";
+import { localDateKey, slugify } from "@/lib/utils";
 
-export async function POST() {
+export const maxDuration = 60;
+
+export async function POST(req: Request) {
   const supabase = await createSupabaseServerClient();
 
   if (!supabase) {
@@ -33,8 +40,12 @@ export async function POST() {
 
   const admin = createSupabaseAdminClient();
   const now = new Date().toISOString();
+  const timeZone = resolveRequestTimeZone(req);
 
   let jobId: string | null = null;
+  let processedCount = 0;
+  let created = 0;
+  let updated = 0;
 
   try {
     // Load this user's PSN connection and encrypted credentials.
@@ -68,6 +79,20 @@ export async function POST() {
             "PSN Online ID is missing. Disconnect and reconnect your PlayStation account.",
         },
         { status: 400 }
+      );
+    }
+
+    // Recover any abandoned running jobs before checking for active duplicates.
+    await recoverStaleSyncJobs(admin, user.id, "psn");
+
+    const activeJob = await findActiveSyncJob(admin, user.id, "psn");
+    if (activeJob) {
+      return NextResponse.json(
+        {
+          error: "A PSN sync is already running. Please wait for it to finish.",
+          job: activeJob,
+        },
+        { status: 409 }
       );
     }
 
@@ -122,11 +147,9 @@ export async function POST() {
       (platforms ?? []).map((platform) => [platform.slug, platform.id])
     );
 
-    let created = 0;
-    let updated = 0;
-
     const gameIdsByTitle = new Map<string, string>();
     const userGameIds = new Map<string, string>();
+    const snapshotDate = localDateKey(new Date(), timeZone);
 
     // Sync games and user game records.
     for (const syncedGame of payload.games) {
@@ -197,7 +220,7 @@ export async function POST() {
       const { data: existingUserGame, error: userGameLookupError } =
         await admin
           .from("user_games")
-          .select("id, synced_playtime_minutes")
+          .select("id, synced_playtime_minutes, last_played_at")
           .eq("user_id", user.id)
           .eq("game_id", gameId)
           .eq("platform_id", platformId)
@@ -221,7 +244,8 @@ export async function POST() {
           .update({
             synced_playtime_minutes: nextMinutes,
             primary_source: "platform_sync",
-            last_played_at: syncedGame.lastPlayedAt,
+            last_played_at:
+              syncedGame.lastPlayedAt ?? existingUserGame.last_played_at ?? null,
             play_count: syncedGame.playCount,
             is_playtime_incomplete: syncedGame.playtimeMinutes === 0,
             updated_at: now,
@@ -234,12 +258,8 @@ export async function POST() {
         userGameId = existingUserGame.id;
         updated += 1;
 
-        // Record only newly observed playtime.
+        // Record only newly observed playtime using the resolved user timezone.
         if (nextMinutes > previousMinutes) {
-          // Use local calendar date so snapshots align with the user's timezone.
-          const nowLocal = new Date();
-          const snapshotDate = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, "0")}-${String(nowLocal.getDate()).padStart(2, "0")}`;
-
           const { data: snapshot, error: snapshotLookupError } = await admin
             .from("playtime_snapshots")
             .select("id, total_minutes, delta_minutes")
@@ -318,6 +338,7 @@ export async function POST() {
         `${syncedGame.titleId}:${syncedGame.platformSlug}`,
         userGameId
       );
+      processedCount += 1;
     }
 
     // Sync trophy definitions and the user's unlocked state.
@@ -441,6 +462,9 @@ export async function POST() {
         .from("sync_jobs")
         .update({
           status: "failed",
+          items_processed: processedCount,
+          items_created: created,
+          items_updated: updated,
           error_message: message,
           finished_at: new Date().toISOString(),
         })

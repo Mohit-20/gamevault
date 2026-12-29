@@ -1174,3 +1174,430 @@ body { background: var(--bg); }
     padding: 9px;
   }
 }
+
+/* ============================================================================
+   Consolidated Responsive Stability Overrides (Mobile / Tablet / Desktop)
+   Single authoritative cascade layer preventing overflow, sidebar leakage,
+   hero crowding, and card misalignment.
+   ============================================================================ */
+html,
+body,
+.gv-shell {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.gv-dashboard,
+.gv-dashboard > section,
+.gv-dashboard-feature-grid > *,
+.gv-dashboard-hero-content > * {
+  min-width: 0;
+}
+
+/* Tablet: fix hero single-child grid and allow sidebar collapse to work */
+@media (min-width: 768px) and (max-width: 1100px) {
+  .gv-sidebar {
+    width: auto !important;
+  }
+  .gv-dashboard-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gv-dashboard-hero-content {
+    grid-template-columns: minmax(0, 1.05fr) minmax(200px, 0.85fr);
+    padding: 18px 20px;
+    gap: 16px;
+  }
+  .gv-dashboard-hero h1 {
+    font-size: clamp(26px, 3.2vw, 34px);
+  }
+  .gv-dashboard-feature-grid {
+    grid-template-columns: minmax(0, 1.35fr) minmax(250px, 0.9fr);
+    gap: 16px;
+  }
+  .gv-dashboard .gv-feature-game-art {
+    height: 160px;
+  }
+}
+
+/* Mobile: hide desktop sidebar unconditionally, stack sections cleanly,
+   control hero artwork size, and show labeled responsive bottom navigation. */
+@media (max-width: 767px) {
+  .gv-sidebar {
+    display: none !important;
+  }
+
+  .gv-main-content {
+    width: 100%;
+    max-width: 100%;
+    padding: 14px 14px calc(104px + env(safe-area-inset-bottom));
+    overflow-x: clip;
+  }
+
+  .gv-dashboard {
+    gap: 16px;
+    width: 100%;
+  }
+
+  /* Hero: artwork sits in a clean bounded card above readable greeting copy */
+  .gv-dashboard-hero {
+    display: block;
+    min-height: 0;
+    padding: 10px;
+    border-radius: 22px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-card);
+  }
+
+  .gv-dashboard-hero-art,
+  .gv-dashboard-hero::after {
+    display: none;
+  }
+
+  .gv-dashboard-hero-content {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    min-height: 0;
+    padding: 0;
+    gap: 0;
+  }
+
+  .gv-dashboard-featured-visual {
+    order: 0;
+    width: 100%;
+    min-height: 0;
+    aspect-ratio: 16 / 9;
+    max-height: 220px;
+    border-radius: 16px;
+    padding: 12px;
+    background-position: center 30%;
+  }
+
+  .gv-dashboard-featured-platforms {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .gv-dashboard-featured-platforms > * {
+    transform: none;
+  }
+
+  .gv-dashboard-featured-title {
+    max-width: calc(100% - 48px);
+    font-size: 16px;
+    line-height: 1.15;
+  }
+
+  .gv-dashboard-featured-play {
+    right: 12px;
+    bottom: 12px;
+    width: 34px;
+    height: 34px;
+  }
+
+  .gv-dashboard-intro {
+    order: 1;
+    width: 100%;
+    max-width: 100%;
+    padding: 14px 6px 6px;
+  }
+
+  .gv-dashboard .gv-eyebrow {
+    font-size: 9px;
+    letter-spacing: 0.14em;
+  }
+
+  .gv-dashboard-hero h1 {
+    margin-top: 6px;
+    font-size: clamp(24px, 6.8vw, 30px);
+    line-height: 1.08;
+    letter-spacing: -0.045em;
+  }
+
+  .gv-dashboard-hero-content > .gv-dashboard-intro > p {
+    margin-top: 6px;
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+
+  .gv-dashboard .gv-featured-game-link {
+    display: none;
+  }
+
+  .gv-dashboard-hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .gv-dashboard-hero-actions > a {
+    flex: 1 1 auto;
+    min-width: 130px;
+  }
+
+  .gv-dashboard-hero-actions button {
+    width: 100%;
+    min-height: 40px;
+    height: 40px;
+    padding-inline: 14px;
+    border-radius: 12px;
+    font-size: 12px;
+  }
+
+  .gv-dashboard-hero-actions button svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  /* KPIs: consistent 2-column grid with matching card heights */
+  .gv-dashboard-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .gv-dashboard .gv-kpi {
+    min-height: 104px;
+    padding: 13px;
+    border-radius: 16px;
+    width: 100%;
+  }
+
+  .gv-dashboard .gv-kpi > div:first-child > span:first-child {
+    max-width: calc(100% - 32px);
+    font-size: 10.5px;
+    line-height: 1.25;
+  }
+
+  .gv-dashboard .gv-kpi p:first-child {
+    font-size: 24px !important;
+  }
+
+  .gv-dashboard .gv-kpi p:last-child {
+    font-size: 10px;
+  }
+
+  /* Continue Playing: consistent horizontal carousel without viewport overflow */
+  .gv-dashboard-feature-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .gv-mobile-game-rail {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(228px, 80%);
+    grid-template-columns: none;
+    gap: 12px;
+    margin-right: 0;
+    padding: 2px 2px 8px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+
+  .gv-mobile-game-rail::-webkit-scrollbar {
+    display: none;
+  }
+
+  .gv-mobile-game-rail > a {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    scroll-snap-align: start;
+  }
+
+  .gv-dashboard .gv-feature-game-art {
+    height: 168px;
+    flex-shrink: 0;
+  }
+
+  .gv-dashboard .gv-feature-game-meta {
+    margin-top: auto;
+    min-height: 36px;
+    padding: 9px 11px;
+    font-size: 9.5px;
+  }
+
+  .gv-dashboard .gv-feature-game-copy strong {
+    font-size: 13.5px;
+  }
+
+  /* Quick Actions, Gaming Activity, Now Playing, Connected Platforms: uniform full-width stack */
+  .gv-dashboard-feature-grid > div:first-child > div:last-child {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .gv-dashboard .gv-quick-actions-card,
+  .gv-dashboard .gv-activity-card,
+  .gv-dashboard .gv-session-card,
+  .gv-dashboard .gv-platform-card,
+  .gv-dashboard .gv-chart-card,
+  .gv-dashboard .gv-most-played-card,
+  .gv-dashboard .gv-achievements-card,
+  .gv-dashboard .gv-data-card {
+    width: 100%;
+    min-width: 0;
+    padding: 16px;
+    border-radius: 18px;
+  }
+
+  .gv-dashboard h3 {
+    font-size: 15px;
+  }
+
+  .gv-dashboard .gv-quick-action {
+    min-height: 68px;
+    padding: 10px 6px;
+    font-size: 10px;
+  }
+
+  .gv-dashboard .gv-platform-row {
+    gap: 10px;
+    padding: 10px 0;
+  }
+
+  .gv-dashboard .gv-platform-row strong {
+    font-size: 12px;
+  }
+
+  .gv-dashboard .gv-platform-row div > span {
+    font-size: 10px;
+  }
+
+  .gv-dashboard .gv-platform-status {
+    padding: 4px 8px;
+    font-size: 9px;
+  }
+
+  .gv-dashboard .gv-platform-score-grid > div {
+    padding: 10px;
+  }
+
+  .gv-dashboard .gv-platform-score-grid strong {
+    font-size: 16px;
+  }
+
+  .gv-dashboard .gv-session-game > div:first-child {
+    width: 64px;
+  }
+
+  .gv-dashboard .gv-session-game strong {
+    font-size: 13px;
+  }
+
+  .gv-dashboard .gv-session-timer {
+    font-size: 22px;
+  }
+
+  .gv-dashboard .gv-source-note {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    font-size: 10px;
+  }
+
+  .gv-dashboard .gv-achievement-row strong {
+    font-size: 11.5px;
+  }
+
+  .gv-dashboard .gv-achievement-row small {
+    font-size: 9.5px;
+  }
+
+  /* Labeled full-width mobile bottom bar */
+  .gv-mobile-nav {
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    transform: none;
+    width: auto;
+    min-height: 60px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 6px 8px;
+    border: 1px solid color-mix(in srgb, var(--border) 85%, white);
+    border-radius: 20px;
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    box-shadow: 0 10px 30px rgba(32, 22, 52, 0.14);
+    backdrop-filter: blur(22px) saturate(1.4);
+    -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  }
+
+  .gv-mobile-nav-item {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    width: auto;
+    height: 46px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 4px 2px;
+    border-radius: 14px;
+    color: var(--text-muted);
+    background: transparent;
+    transition: color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+  }
+
+  .gv-mobile-nav-item > svg {
+    width: 19px;
+    height: 19px;
+    stroke-width: 1.9;
+  }
+
+  .gv-mobile-nav-label {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    clip: auto;
+    white-space: nowrap;
+    font-size: 9.5px;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .gv-mobile-nav-item.is-active {
+    color: var(--accent) !important;
+    background: var(--accent-soft);
+  }
+
+  .gv-mobile-nav-item.is-active::after {
+    display: none;
+  }
+
+  .gv-shell .fixed.bottom-16 {
+    bottom: calc(80px + env(safe-area-inset-bottom));
+    left: 10px;
+    right: 10px;
+  }
+}
+
+@media (max-width: 380px) {
+  .gv-main-content {
+    padding-inline: 11px;
+  }
+  .gv-dashboard-featured-visual {
+    max-height: 190px;
+  }
+  .gv-mobile-game-rail {
+    grid-auto-columns: minmax(210px, 86%);
+  }
+  .gv-mobile-nav {
+    left: 8px;
+    right: 8px;
+  }
+  .gv-mobile-nav-label {
+    font-size: 9px;
+  }
+}

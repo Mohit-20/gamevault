@@ -73,18 +73,28 @@ function useGreeting(): string {
 }
 
 export default function DashboardPage() {
-  const { data, loading, activeSession, elapsedSeconds, startSession, error } = useGameVault();
+  const { data, loading, activeSession, elapsedSeconds, startSession, error, errorStatus, refresh } = useGameVault();
   const router = useRouter();
   const greeting = useGreeting();
   const [activityWindow, setActivityWindow] = React.useState<"weekly" | "monthly">("weekly");
 
   // In Supabase mode an unauthenticated workspace fetch returns 401.
-  // Redirect to login rather than rendering a blank page.
+  // Redirect to login only on 401 so a transient 500 never causes a redirect loop.
   React.useEffect(() => {
-    if (!loading && !data && error) {
+    if (!loading && !data && errorStatus === 401) {
       router.replace("/auth/login");
     }
-  }, [loading, data, error, router]);
+  }, [loading, data, errorStatus, router]);
+
+  if (!loading && !data && error && errorStatus !== 401) {
+    return (
+      <Card className="mx-auto max-w-md p-6 text-center space-y-3">
+        <h1 className="text-lg font-bold">Could not load your dashboard</h1>
+        <p className="text-xs text-[var(--text-secondary)]">{error}</p>
+        <Button onClick={() => void refresh()}>Try again</Button>
+      </Card>
+    );
+  }
 
   if (loading || !data) {
     return (
@@ -203,7 +213,7 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <aside className="space-y-4">
+        <aside className="min-w-0 space-y-4">
           <Card className="gv-session-card">
             <div className="flex items-center justify-between"><span className="gv-section-kicker">NOW PLAYING</span><span className={cn("gv-live-pill", activeSession ? "is-live" : "")}>{activeSession ? (activeSession.state === "active" ? "Live session" : "Paused") : "Ready when you are"}</span></div>
             {activeSession && activeGame ? <div className="gv-session-game"><div className="w-[74px] shrink-0"><CoverArt src={activeGame.coverUrl} title={activeGame.title} /></div><div className="min-w-0"><strong>{activeGame.title}</strong><PlatformBadge slug={activeSession.platformSlug} compact /><p className="gv-session-timer">{formatTimer(elapsedSeconds)}</p></div></div> : playingNow ? <div className="gv-session-game"><div className="w-[74px] shrink-0"><CoverArt src={playingNow.game.coverUrl} title={playingNow.game.title} /></div><div className="min-w-0"><span className="text-[11px] text-[var(--text-muted)]">Up next</span><strong>{playingNow.game.title}</strong><p className="text-xs text-[var(--text-secondary)]">{formatHours(playingNow.totalPlaytimeMinutes)} logged</p></div></div> : <div className="gv-session-empty"><Gamepad2 className="h-7 w-7" /><p>No active game selected</p></div>}

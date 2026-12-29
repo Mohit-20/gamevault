@@ -4,9 +4,16 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { syncXboxTitlesViaOpenXbl } from "@/lib/integrations/xbox";
 import { decryptSecret } from "@/lib/security/crypto";
-import { slugify } from "@/lib/utils";
+import {
+  findActiveSyncJob,
+  recoverStaleSyncJobs,
+  resolveRequestTimeZone,
+} from "@/lib/sync/jobs";
+import { localDateKey, slugify } from "@/lib/utils";
 
-export async function POST() {
+export const maxDuration = 60;
+
+export async function POST(req: Request) {
   const supabase = await createSupabaseServerClient();
 
   if (!supabase) {
@@ -30,7 +37,11 @@ export async function POST() {
 
   const admin = createSupabaseAdminClient();
   const now = new Date().toISOString();
+  const timeZone = resolveRequestTimeZone(req);
   let jobId: string | null = null;
+  let processedCount = 0;
+  let created = 0;
+  let updated = 0;
 
   try {
     // Load the user's Xbox connection and encrypted credentials.
@@ -61,6 +72,20 @@ export async function POST() {
       return NextResponse.json(
         { error: "Xbox credentials are incomplete. Reconnect Xbox in Settings." },
         { status: 400 }
+      );
+    }
+
+    // Recover any abandoned running jobs before checking for active duplicates.
+    await recoverStaleSyncJobs(admin, user.id, "xbox");
+
+    const activeJob = await findActiveSyncJob(admin, user.id, "xbox");
+    if (activeJob) {
+      return NextResponse.json(
+        {
+          error: "An Xbox sync is already running. Please wait for it to finish.",
+          job: activeJob,
+        },
+        { status: 409 }
       );
     }
 
@@ -113,14 +138,17 @@ export async function POST() {
       }
     }
 
-    let created = 0;
-    let updated = 0;
-
     const gameIds = new Map<string, string>();
     const userGameIds = new Map<string, string>();
+    const snapshotDate = localDateKey(new Date(), timeZone);
+
+    // Deduplicate Xbox titles by titleId in case OpenXBL returns duplicate rows.
+    const uniqueGames = Array.from(
+      new Map(payload.games.map((g) => [g.titleId, g])).values()
+    );
 
     // Save games and user library records.
-    for (const syncedGame of payload.games) {
+    for (const syncedGame of uniqueGames) {
       const platformId = platformIds.get(syncedGame.platformSlug);
 
       if (!platformId) {
@@ -225,7 +253,7 @@ export async function POST() {
       const { data: existingUserGame, error: userGameLookupError } =
         await admin
           .from("user_games")
-          .select("id, synced_playtime_minutes, status")
+          .select("id, synced_playtime_minutes, status, last_played_at")
           .eq("user_id", user.id)
           .eq("game_id", gameId)
           .eq("platform_id", platformId)
@@ -236,16 +264,16 @@ export async function POST() {
       let userGameId: string;
 
       const playtime = Math.max(0, syncedGame.playtimeMinutes ?? 0);
+      const previousMinutes = existingUserGame?.synced_playtime_minutes ?? 0;
+      const nextMinutes = Math.max(previousMinutes, playtime);
 
       if (existingUserGame) {
         const { error } = await admin
           .from("user_games")
           .update({
-            synced_playtime_minutes: Math.max(
-              existingUserGame.synced_playtime_minutes ?? 0,
-              playtime
-            ),
-            last_played_at: syncedGame.lastPlayedAt ?? null,
+            synced_playtime_minutes: nextMinutes,
+            last_played_at:
+              syncedGame.lastPlayedAt ?? existingUserGame.last_played_at ?? null,
             external_title_id: externalId,
             primary_source: "platform_sync",
             is_playtime_incomplete: syncedGame.isPlaytimeIncomplete,
@@ -258,6 +286,47 @@ export async function POST() {
 
         userGameId = existingUserGame.id;
         updated += 1;
+
+        // Record only newly observed Xbox playtime deltas (never invent history).
+        if (nextMinutes > previousMinutes) {
+          const { data: snapshot, error: snapshotLookupError } = await admin
+            .from("playtime_snapshots")
+            .select("id, total_minutes, delta_minutes")
+            .eq("user_game_id", userGameId)
+            .eq("snapshot_date", snapshotDate)
+            .eq("source", "platform_sync")
+            .maybeSingle();
+
+          if (snapshotLookupError) throw snapshotLookupError;
+
+          if (snapshot) {
+            const { error: snapUpdateErr } = await admin
+              .from("playtime_snapshots")
+              .update({
+                total_minutes: nextMinutes,
+                delta_minutes:
+                  snapshot.delta_minutes + nextMinutes - previousMinutes,
+              })
+              .eq("id", snapshot.id)
+              .eq("user_id", user.id);
+
+            if (snapUpdateErr) throw snapUpdateErr;
+          } else {
+            const { error: snapInsertErr } = await admin
+              .from("playtime_snapshots")
+              .insert({
+                user_id: user.id,
+                user_game_id: userGameId,
+                platform_id: platformId,
+                snapshot_date: snapshotDate,
+                total_minutes: nextMinutes,
+                delta_minutes: nextMinutes - previousMinutes,
+                source: "platform_sync",
+              });
+
+            if (snapInsertErr) throw snapInsertErr;
+          }
+        }
       } else {
         const { data: newUserGame, error } = await admin
           .from("user_games")
@@ -292,6 +361,7 @@ export async function POST() {
       }
 
       userGameIds.set(externalId, userGameId);
+      processedCount += 1;
     }
 
     // Save Xbox achievement definitions and unlock states.
@@ -374,7 +444,7 @@ export async function POST() {
       .from("sync_jobs")
       .update({
         status: finalStatus,
-        items_processed: payload.games.length,
+        items_processed: uniqueGames.length,
         items_created: created,
         items_updated: updated,
         finished_at: new Date().toISOString(),
@@ -391,7 +461,7 @@ export async function POST() {
         sync_job_id: jobId,
         user_id: user.id,
         level: "info",
-        message: `Xbox sync completed. Processed ${payload.games.length} games.`,
+        message: `Xbox sync completed. Processed ${uniqueGames.length} games.`,
       },
       ...payload.warnings.map((warning) => ({
         sync_job_id: jobId!,
@@ -426,6 +496,9 @@ export async function POST() {
         .from("sync_jobs")
         .update({
           status: "failed",
+          items_processed: processedCount,
+          items_created: created,
+          items_updated: updated,
           error_message: message,
           finished_at: new Date().toISOString(),
         })

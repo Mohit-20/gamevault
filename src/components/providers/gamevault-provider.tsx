@@ -136,6 +136,7 @@ interface GameVaultContextValue {
   data: WorkspacePayload | null;
   loading: boolean;
   error: string | null;
+  errorStatus: number | null;
   refresh: () => Promise<void>;
   toast: (message: string, tone?: "default" | "error" | "success") => void;
   // Active persistent session timer
@@ -155,6 +156,7 @@ export function GameVaultProvider({ children }: { children: React.ReactNode }) {
   const [data, setData] = React.useState<WorkspacePayload | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [errorStatus, setErrorStatus] = React.useState<number | null>(null);
   const [toastMsg, setToastMsg] = React.useState<{
     message: string;
     tone: "default" | "error" | "success";
@@ -180,10 +182,14 @@ export function GameVaultProvider({ children }: { children: React.ReactNode }) {
   const refresh = React.useCallback(async () => {
     try {
       const res = await fetch("/api/workspace", { cache: "no-store" });
-      if (!res.ok) throw new Error(`Failed to load workspace (${res.status})`);
+      if (!res.ok) {
+        setErrorStatus(res.status);
+        throw new Error(`Failed to load workspace (${res.status})`);
+      }
       const json = (await res.json()) as WorkspacePayload;
       setData(json);
       setError(null);
+      setErrorStatus(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load GameVault.");
     } finally {
@@ -327,9 +333,17 @@ export function GameVaultProvider({ children }: { children: React.ReactNode }) {
       );
       const pausedSeconds = Math.max(0, wallSeconds - durationSeconds);
 
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      try {
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (tz) headers["x-user-timezone"] = tz;
+      } catch {
+        // Ignore missing Intl timezone
+      }
+
       const res = await fetch("/api/sessions", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           userGameId: activeSession.userGameId,
           gameId: activeSession.gameId,
@@ -367,6 +381,7 @@ export function GameVaultProvider({ children }: { children: React.ReactNode }) {
         data,
         loading,
         error,
+        errorStatus,
         refresh,
         toast,
         activeSession,

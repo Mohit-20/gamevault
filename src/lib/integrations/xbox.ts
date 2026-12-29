@@ -86,15 +86,6 @@ interface OpenXblTitle {
   };
 }
 
-interface OpenXblTitle {
-  titleId: string;
-  name: string;
-  displayImage?: string;
-  devices?: string[];
-  titleHistory?: { lastTimePlayed?: string };
-  achievement?: { currentGamerscore?: number; totalGamerscore?: number };
-}
-
 function getApiKey(override?: string): string {
   const key = override?.trim() || process.env.OPENXBL_API_KEY?.trim();
 
