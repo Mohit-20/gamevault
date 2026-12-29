@@ -13,6 +13,7 @@ import {
   Gamepad2,
   LayoutDashboard,
   Library,
+  LogOut,
   Monitor,
   Moon,
   Pause,
@@ -29,6 +30,7 @@ import {
 } from "lucide-react";
 import { cn, formatTimer } from "@/lib/utils";
 import { useGameVault } from "@/components/providers/gamevault-provider";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
@@ -64,6 +66,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     stopAndSaveSession,
     refresh,
   } = useGameVault();
+
+  const handleLogout = React.useCallback(async () => {
+    const hasSupabase = Boolean(
+      process.env.NEXT_PUBLIC_SUPABASE_URL &&
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+    );
+    if (hasSupabase) {
+      try {
+        const supabase = createSupabaseBrowserClient();
+        await supabase.auth.signOut();
+      } catch {
+        // Ignore sign-out errors; redirect regardless.
+      }
+    }
+    window.location.href = "/auth/login";
+  }, []);
 
   React.useEffect(() => {
     setMounted(true);
@@ -199,6 +217,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             </Link>
           )}
+          <button
+            onClick={() => void handleLogout()}
+            aria-label="Sign out"
+            title="Sign out"
+            className="flex w-full items-center justify-center gap-2 rounded-xl py-2 text-xs font-medium text-[var(--text-muted)] hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/30 dark:hover:text-red-400 transition cursor-pointer"
+          >
+            <LogOut className="h-4 w-4" />
+            {!collapsed && <span>Sign out</span>}
+          </button>
           <button
             onClick={() => setCollapsed((c) => !c)}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -389,7 +416,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile Bottom Navigation */}
       <nav className="gv-mobile-nav fixed z-30 md:hidden" aria-label="Primary mobile navigation">
         {MOBILE_NAV.map((item) => {
-          // const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href.split("?")[0]) && item.kind !== "primary";
           const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
           const Icon = item.icon;
           return (
@@ -406,6 +432,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Link>
           );
         })}
+        <button
+          onClick={() => void handleLogout()}
+          aria-label="Sign out"
+          className="gv-mobile-nav-item"
+        >
+          <LogOut aria-hidden="true" />
+          <span className="gv-mobile-nav-label">Sign out</span>
+        </button>
       </nav>
     </div>
   );

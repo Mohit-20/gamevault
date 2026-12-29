@@ -98,7 +98,8 @@ export async function verifyAndAuthenticatePsn(
   const tokens = await exchangeAccessCodeForAuthTokens(accessCode);
   const auth = { accessToken: tokens.accessToken };
 
-  const { profile } = await getProfileFromUserName(auth, "Bucky3488");
+  // Use "me" to resolve the authenticated user's own profile (not a hardcoded gamertag).
+  const { profile } = await getProfileFromUserName(auth, "me");
 
   const avatarUrl =
     profile.avatarUrls?.find((a) => a.size === "l")?.avatarUrl ??

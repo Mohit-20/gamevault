@@ -217,10 +217,7 @@ export async function POST() {
 
       if (externalSaveError) throw externalSaveError;
 
-      // gameIds.set(externalId, gameId);
-      if (gameId) {
-  gameIds.set(externalId, gameId);
-}
+      gameIds.set(externalId, gameId);
 
       // Find the user's platform-specific library record.
       const { data: existingUserGame, error: userGameLookupError } =

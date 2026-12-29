@@ -14,6 +14,12 @@ import type {
   Achievement,
   Game,
   Platform,
+  PlaySession,
+  PlaytimeSnapshot,
+  Review,
+  SyncJob,
+  SyncLog,
+  NotificationItem,
   UserGame,
   UserAchievement,
   ConnectedAccountSafe,
@@ -120,24 +126,80 @@ export async function GET() {
     // Load achievements from Supabase instead of the local JSON store.
     const gameIds = (gamesResult.data ?? []).map((game) => game.id);
 
-    const [achievementsResult, userAchievementsResult] =
-      await Promise.all([
-        gameIds.length > 0
-          ? supabase
-              .from("achievements")
-              .select(
-                "id, game_id, platform_slug, external_id, trophy_group_id, title, description, icon_url, trophy_tier, gamerscore, rarity_percent, is_hidden"
-              )
-              .in("game_id", gameIds)
-          : Promise.resolve({ data: [], error: null }),
+    const [
+      achievementsResult,
+      userAchievementsResult,
+      playSessionsResult,
+      playtimeSnapshotsResult,
+      reviewsResult,
+      syncJobsResult,
+      syncLogsResult,
+      notificationsResult,
+    ] = await Promise.all([
+      gameIds.length > 0
+        ? supabase
+            .from("achievements")
+            .select(
+              "id, game_id, platform_slug, external_id, trophy_group_id, title, description, icon_url, trophy_tier, gamerscore, rarity_percent, is_hidden"
+            )
+            .in("game_id", gameIds)
+        : Promise.resolve({ data: [], error: null }),
 
-        supabase
-          .from("user_achievements")
-          .select(
-            "id, user_id, achievement_id, user_game_id, unlocked, unlocked_at, progress_percent, source"
-          )
-          .eq("user_id", user.id),
-      ]);
+      supabase
+        .from("user_achievements")
+        .select(
+          "id, user_id, achievement_id, user_game_id, unlocked, unlocked_at, progress_percent, source"
+        )
+        .eq("user_id", user.id),
+
+      supabase
+        .from("play_sessions")
+        .select(
+          "id, user_id, user_game_id, game_id, platform_id, started_at, ended_at, duration_seconds, paused_seconds, state, notes, source"
+        )
+        .eq("user_id", user.id)
+        .order("started_at", { ascending: false })
+        .limit(200),
+
+      supabase
+        .from("playtime_snapshots")
+        .select(
+          "id, user_id, user_game_id, platform_id, snapshot_date, total_minutes, delta_minutes, source"
+        )
+        .eq("user_id", user.id)
+        .order("snapshot_date", { ascending: false })
+        .limit(500),
+
+      supabase
+        .from("reviews")
+        .select(
+          "id, user_id, game_id, rating, headline, body, contains_spoilers, is_public, updated_at"
+        )
+        .eq("user_id", user.id),
+
+      supabase
+        .from("sync_jobs")
+        .select(
+          "id, user_id, platform_slug, mode, status, items_processed, items_created, items_updated, error_message, started_at, finished_at"
+        )
+        .eq("user_id", user.id)
+        .order("started_at", { ascending: false })
+        .limit(50),
+
+      supabase
+        .from("sync_logs")
+        .select("id, sync_job_id, level, message, created_at")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false })
+        .limit(200),
+
+      supabase
+        .from("notifications")
+        .select("id, type, title, message, is_read, created_at")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false })
+        .limit(50),
+    ]);
 
     const achievementQueryError =
       achievementsResult.error || userAchievementsResult.error;
@@ -163,7 +225,7 @@ export async function GET() {
       platformRows.map((platform) => [platform.id, platform.slug])
     );
 
-    // Keep existing local collections for features not yet migrated.
+    // Keep local store only for friends (not yet migrated to Supabase).
     const base = readDb();
 
     const connectedAccounts: ConnectedAccountSafe[] = (
@@ -214,7 +276,83 @@ export async function GET() {
       source: row.source,
     }));
 
+    const playSessions: PlaySession[] = (playSessionsResult.data ?? []).map((row) => {
+      const platformSlug = platformSlugById.get(row.platform_id) ?? "ps5";
+      return {
+        id: row.id,
+        userId: row.user_id,
+        userGameId: row.user_game_id,
+        gameId: row.game_id,
+        platformSlug: platformSlug as PlaySession["platformSlug"],
+        startedAt: row.started_at,
+        endedAt: row.ended_at,
+        durationSeconds: row.duration_seconds,
+        pausedSeconds: row.paused_seconds,
+        state: row.state as PlaySession["state"],
+        notes: row.notes,
+        source: row.source as PlaySession["source"],
+      };
+    });
+
+    const playtimeSnapshots: PlaytimeSnapshot[] = (playtimeSnapshotsResult.data ?? []).map((row) => {
+      const platformSlug = platformSlugById.get(row.platform_id) ?? "ps5";
+      return {
+        id: row.id,
+        userId: row.user_id,
+        userGameId: row.user_game_id,
+        platformSlug: platformSlug as PlaytimeSnapshot["platformSlug"],
+        snapshotDate: row.snapshot_date,
+        totalMinutes: row.total_minutes,
+        deltaMinutes: row.delta_minutes,
+        source: row.source as PlaytimeSnapshot["source"],
+      };
+    });
+
+    const reviews: Review[] = (reviewsResult.data ?? []).map((row) => ({
+      id: row.id,
+      userId: row.user_id,
+      gameId: row.game_id,
+      rating: row.rating,
+      headline: row.headline,
+      body: row.body,
+      containsSpoilers: row.contains_spoilers,
+      isPublic: row.is_public,
+      updatedAt: row.updated_at,
+    }));
+
+    const syncJobs: SyncJob[] = (syncJobsResult.data ?? []).map((row) => ({
+      id: row.id,
+      userId: row.user_id,
+      platformSlug: row.platform_slug as SyncJob["platformSlug"],
+      mode: row.mode as SyncJob["mode"],
+      status: row.status as SyncJob["status"],
+      itemsProcessed: row.items_processed,
+      itemsCreated: row.items_created,
+      itemsUpdated: row.items_updated,
+      errorMessage: row.error_message,
+      startedAt: row.started_at,
+      finishedAt: row.finished_at,
+    }));
+
+    const syncLogs: SyncLog[] = (syncLogsResult.data ?? []).map((row) => ({
+      id: row.id,
+      syncJobId: row.sync_job_id,
+      level: row.level as SyncLog["level"],
+      message: row.message,
+      createdAt: row.created_at,
+    }));
+
+    const notifications: NotificationItem[] = (notificationsResult.data ?? []).map((row) => ({
+      id: row.id,
+      type: row.type,
+      title: row.title,
+      message: row.message,
+      isRead: row.is_read,
+      createdAt: row.created_at,
+    }));
+
     const db = {
+      // Static seed data only used for friends (not yet in Supabase).
       ...base,
 
       profile: {
@@ -326,6 +464,14 @@ export async function GET() {
       // Use actual Supabase connection records.
       // Never use demo/local connected-account records here.
       connectedAccounts,
+
+      // Sessions and snapshots from Supabase (not local store).
+      playSessions,
+      playtimeSnapshots,
+      reviews,
+      syncJobs,
+      syncLogs,
+      notifications,
     };
 
     const response = {
@@ -343,22 +489,14 @@ export async function GET() {
       games: db.games,
       userGames: db.userGames,
       unifiedLibrary: buildUnifiedLibrary(db),
-
-      playSessions: [...db.playSessions].sort((a, b) =>
-        b.startedAt.localeCompare(a.startedAt)
-      ),
-
+      playSessions: db.playSessions,
       playtimeSnapshots: db.playtimeSnapshots,
       achievements: db.achievements,
       userAchievements: db.userAchievements,
       reviews: db.reviews,
       friends: db.friends,
       notifications: db.notifications,
-
-      syncJobs: [...db.syncJobs].sort((a, b) =>
-        b.startedAt.localeCompare(a.startedAt)
-      ),
-
+      syncJobs: db.syncJobs,
       syncLogs: db.syncLogs,
       summary: computeDashboardSummary(db),
       leaderboard: buildLeaderboard(db),

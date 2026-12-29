@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   ArrowRight,
@@ -46,8 +47,17 @@ import {
 } from "@/lib/utils";
 
 export default function DashboardPage() {
-  const { data, loading, activeSession, elapsedSeconds, startSession } = useGameVault();
+  const { data, loading, activeSession, elapsedSeconds, startSession, error } = useGameVault();
+  const router = useRouter();
   const [activityWindow, setActivityWindow] = React.useState<"weekly" | "monthly">("weekly");
+
+  // In Supabase mode an unauthenticated workspace fetch returns 401.
+  // Redirect to login rather than rendering a blank page.
+  React.useEffect(() => {
+    if (!loading && !data && error) {
+      router.replace("/auth/login");
+    }
+  }, [loading, data, error, router]);
 
   if (loading || !data) {
     return (

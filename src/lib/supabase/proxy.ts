@@ -1,6 +1,9 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
+// Routes that are always public — never redirect these.
+const PUBLIC_PATHS = ["/auth/login", "/auth/signup", "/auth/callback"];
+
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
 
@@ -29,8 +32,30 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
-  // Refresh auth session safely inside Next.js 16 proxy boundary
-  await supabase.auth.getUser();
+  // Refresh auth session — MUST be called before any redirect checks.
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  const { pathname } = request.nextUrl;
+  const isPublicPath = PUBLIC_PATHS.some((p) => pathname.startsWith(p));
+  const isApiPath = pathname.startsWith("/api/");
+
+  // Unauthenticated user trying to access a protected page → login.
+  if (!user && !isPublicPath && !isApiPath) {
+    const loginUrl = request.nextUrl.clone();
+    loginUrl.pathname = "/auth/login";
+    loginUrl.searchParams.set("next", pathname);
+    return NextResponse.redirect(loginUrl);
+  }
+
+  // Authenticated user hitting an auth page → dashboard.
+  if (user && isPublicPath && !pathname.startsWith("/auth/callback")) {
+    const dashboardUrl = request.nextUrl.clone();
+    dashboardUrl.pathname = "/";
+    dashboardUrl.search = "";
+    return NextResponse.redirect(dashboardUrl);
+  }
 
   return supabaseResponse;
 }

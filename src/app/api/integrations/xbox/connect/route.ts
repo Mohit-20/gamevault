@@ -95,9 +95,9 @@ export async function POST(req: NextRequest) {
   const apiKey =
     parsed.data.apiKey?.trim() || process.env.OPENXBL_API_KEY;
 
-  if (!apiKey || !isOpenXblConfigured() && !parsed.data.apiKey?.trim()) {
+  if (!apiKey) {
     return NextResponse.json(
-      { error: "No OpenXBL API key is configured." },
+      { error: "No OpenXBL API key is configured. Provide one in the form or set OPENXBL_API_KEY in your environment." },
       { status: 503 }
     );
   }
