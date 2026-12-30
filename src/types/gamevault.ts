@@ -118,6 +118,20 @@ export interface Game {
   platformSlugs: PlatformSlug[];
   metadataSource: "igdb" | "psn" | "xbox" | "manual";
   igdbId?: number | null;
+  storyline?: string | null;
+  screenshots?: string[];
+  themes?: string[];
+  gameModes?: string[];
+  playerPerspectives?: string[];
+  ageRatings?: string[];
+  franchise?: string | null;
+  collection?: string | null;
+  platformNames?: string[];
+  igdbRating?: number | null;
+  igdbRatingCount?: number | null;
+  igdbAggregatedRating?: number | null;
+  igdbAggregatedRatingCount?: number | null;
+  metadataFetchedAt?: string | null;
   accentColor?: string;
 }
 

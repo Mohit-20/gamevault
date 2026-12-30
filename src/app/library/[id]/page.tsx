@@ -10,6 +10,7 @@ import {
   Circle,
   Clock,
   Play,
+  RefreshCw,
   Star,
   Trash2,
   Trophy,
@@ -34,7 +35,7 @@ import {
   formatShortDate,
   getUserGamePlaytimeBreakdown,
 } from "@/lib/utils";
-import type { GameStatus } from "@/types/gamevault";
+import type { Game, GameStatus } from "@/types/gamevault";
 
 export default function GameDetailPage() {
   const params = useParams<{ id: string }>();
@@ -62,6 +63,87 @@ export default function GameDetailPage() {
   const [reviewBody, setReviewBody] = React.useState("");
   const [savingRecord, setSavingRecord] = React.useState(false);
   const [savingReview, setSavingReview] = React.useState(false);
+  const [metadataLoading, setMetadataLoading] = React.useState(false);
+  const [metadataError, setMetadataError] = React.useState<string | null>(null);
+  const [enrichedGame, setEnrichedGame] = React.useState<Game | null>(null);
+
+  React.useEffect(() => {
+    if (!entry || entry.game.metadataFetchedAt) return;
+    let cancelled = false;
+    setEnrichedGame(null);
+    setMetadataError(null);
+    setMetadataLoading(true);
+    fetch(`/api/games/${entry.game.id}/metadata`, { method: "POST" })
+      .then(async (response) => {
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error ?? "Could not load game metadata.");
+        return payload.metadata;
+      })
+      .then((metadata) => {
+        if (!cancelled) setEnrichedGame({
+          ...entry.game,
+          summary: metadata.summary ?? entry.game.summary,
+          storyline: metadata.storyline ?? null,
+          screenshots: metadata.screenshots ?? [],
+          themes: metadata.themes ?? [],
+          gameModes: metadata.gameModes ?? [],
+          playerPerspectives: metadata.playerPerspectives ?? [],
+          ageRatings: metadata.ageRatings ?? [],
+          franchise: metadata.franchise ?? null,
+          collection: metadata.collection ?? null,
+          platformNames: metadata.platformNames ?? [],
+          igdbRating: metadata.igdbRating ?? null,
+          igdbRatingCount: metadata.igdbRatingCount ?? null,
+          igdbAggregatedRating: metadata.igdbAggregatedRating ?? null,
+          igdbAggregatedRatingCount: metadata.igdbAggregatedRatingCount ?? null,
+          metadataFetchedAt: metadata.metadataFetchedAt,
+        });
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setMetadataError(error instanceof Error ? error.message : "Metadata unavailable.");
+      })
+      .finally(() => { if (!cancelled) setMetadataLoading(false); });
+    return () => { cancelled = true; };
+  }, [entry]);
+
+  const game = enrichedGame ?? entry?.game;
+
+  const refreshGameMetadata = async () => {
+    if (!entry || metadataLoading) return;
+    setMetadataLoading(true);
+    setMetadataError(null);
+    try {
+      const response = await fetch(`/api/games/${entry.game.id}/metadata`, { method: "POST" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error ?? "Could not refresh game metadata.");
+      const metadata = payload.metadata as Partial<Game>;
+      setEnrichedGame((current) => ({
+        ...(current ?? entry.game),
+        summary: metadata.summary ?? current?.summary ?? entry.game.summary,
+        storyline: metadata.storyline ?? current?.storyline ?? null,
+        screenshots: metadata.screenshots?.length ? metadata.screenshots : current?.screenshots ?? [],
+        themes: metadata.themes?.length ? metadata.themes : current?.themes ?? [],
+        gameModes: metadata.gameModes?.length ? metadata.gameModes : current?.gameModes ?? [],
+        playerPerspectives: metadata.playerPerspectives?.length ? metadata.playerPerspectives : current?.playerPerspectives ?? [],
+        ageRatings: metadata.ageRatings?.length ? metadata.ageRatings : current?.ageRatings ?? [],
+        franchise: metadata.franchise ?? current?.franchise ?? null,
+        collection: metadata.collection ?? current?.collection ?? null,
+        platformNames: metadata.platformNames?.length ? metadata.platformNames : current?.platformNames ?? [],
+        igdbRating: metadata.igdbRating ?? current?.igdbRating ?? null,
+        igdbRatingCount: metadata.igdbRatingCount ?? current?.igdbRatingCount ?? null,
+        igdbAggregatedRating: metadata.igdbAggregatedRating ?? current?.igdbAggregatedRating ?? null,
+        igdbAggregatedRatingCount: metadata.igdbAggregatedRatingCount ?? current?.igdbAggregatedRatingCount ?? null,
+        metadataFetchedAt: metadata.metadataFetchedAt ?? new Date().toISOString(),
+      }));
+      toast("Game metadata refreshed.", "success");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Metadata refresh failed.";
+      setMetadataError(message);
+      toast(message, "error");
+    } finally {
+      setMetadataLoading(false);
+    }
+  };
 
   React.useEffect(() => {
     if (!activeRecord) return;
@@ -174,7 +256,7 @@ export default function GameDetailPage() {
       </Link>
 
       {/* Cinematic game identity hero — all values come from the existing library record. */}
-      <section className="gv-game-hero" style={{ backgroundImage: (entry.game.heroUrl || entry.game.coverUrl) ? `url(${entry.game.heroUrl || entry.game.coverUrl})` : undefined }}>
+      <section className="gv-game-hero" style={{ backgroundImage: (game!.heroUrl || game!.coverUrl) ? `url(${game!.heroUrl || game!.coverUrl})` : undefined }}>
         <div className="gv-game-hero-top">
           <Link href="/library" className="gv-game-back"><ArrowLeft className="h-4 w-4" /> Back to Library</Link>
           <div className="flex flex-wrap gap-2">{entry.records.map((r) => <PlatformBadge key={r.id} slug={r.platformSlug} />)}</div>
@@ -185,19 +267,49 @@ export default function GameDetailPage() {
             {entry.review && <span className="gv-game-rating"><Star className="h-3.5 w-3.5 fill-current" /> {entry.review.rating.toFixed(1)} / 10 · Your rating</span>}
           </div>
           <p className="gv-eyebrow">YOUR GAME PROFILE</p>
-          <h1>{entry.game.title}</h1>
-          <p className="gv-game-summary">{entry.game.summary ?? "No description available yet."}</p>
-          <div className="flex flex-wrap gap-2 mt-4">{entry.game.genres.map((g) => <span key={g} className="gv-game-genre">{g}</span>)}</div>
+          <h1>{game!.title}</h1>
+          <p className="gv-game-summary">{game!.summary ?? "No description available yet."}</p>
+          <div className="flex flex-wrap gap-2 mt-4">{game!.genres.map((g) => <span key={g} className="gv-game-genre">{g}</span>)}</div>
           <div className="gv-game-hero-meta">
             <div><span>Total playtime</span><strong>{entry.totalPlaytimeMinutes === 0 && entry.records.every((record) => record.isPlaytimeIncomplete) ? "Unavailable" : formatHours(entry.totalPlaytimeMinutes)}</strong></div>
-            <div><span>Developer</span><strong>{entry.game.developer ?? "—"}</strong></div>
-            <div><span>Publisher</span><strong>{entry.game.publisher ?? "—"}</strong></div>
-            <div><span>Release date</span><strong>{formatShortDate(entry.game.releaseDate)}</strong></div>
+            <div><span>Developer</span><strong>{game!.developer ?? "—"}</strong></div>
+            <div><span>Publisher</span><strong>{game!.publisher ?? "—"}</strong></div>
+            <div><span>Release date</span><strong>{formatShortDate(game!.releaseDate)}</strong></div>
           </div>
-          <div className="mt-6"><Button onClick={() => startSession({ gameId: entry.game.id, userGameId: activeRecord.id, platformSlug: activeRecord.platformSlug })}><Play className="h-4 w-4 fill-current" /> Start session</Button></div>
+          <div className="mt-6"><Button onClick={() => startSession({ gameId: game!.id, userGameId: activeRecord.id, platformSlug: activeRecord.platformSlug })}><Play className="h-4 w-4 fill-current" /> Start session</Button></div>
         </div>
         <div className="gv-game-hero-foot"><span>OWNED ON</span>{entry.records.map((r) => <PlatformBadge key={r.id} slug={r.platformSlug} />)}</div>
       </section>
+
+      {(game?.igdbRating != null || game?.igdbAggregatedRating != null || game?.storyline || (game?.screenshots?.length ?? 0) > 0 || (game?.themes?.length ?? 0) > 0 || (game?.gameModes?.length ?? 0) > 0 || (game?.ageRatings?.length ?? 0) > 0 || game?.franchise || game?.collection || game?.metadataFetchedAt || metadataLoading || metadataError) && (
+        <Card className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold">Game intelligence</h2>
+              <p className="text-xs text-[var(--text-secondary)]">Community and critic signals from IGDB, separate from your personal review.</p>
+            </div>
+            <div className="flex items-center gap-2">
+              {metadataLoading && <span className="text-xs text-[var(--text-muted)]">Fetching IGDB metadata…</span>}
+              <Button variant="secondary" size="sm" disabled={metadataLoading} onClick={refreshGameMetadata}>
+                <RefreshCw className={`h-3.5 w-3.5 ${metadataLoading ? "animate-spin" : ""}`} />
+                Refresh metadata
+              </Button>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {game?.igdbRating != null && <div className="rounded-xl border border-[var(--border)] p-3"><p className="text-[11px] text-[var(--text-secondary)]">IGDB user rating</p><p className="text-xl font-bold">{(game.igdbRating / 10).toFixed(1)}<span className="text-xs font-medium text-[var(--text-muted)]"> / 10</span></p><p className="text-[10px] text-[var(--text-muted)]">{game.igdbRatingCount ?? 0} ratings</p></div>}
+            {game?.igdbAggregatedRating != null && <div className="rounded-xl border border-[var(--border)] p-3"><p className="text-[11px] text-[var(--text-secondary)]">IGDB critic aggregate</p><p className="text-xl font-bold">{(game.igdbAggregatedRating / 10).toFixed(1)}<span className="text-xs font-medium text-[var(--text-muted)]"> / 10</span></p><p className="text-[10px] text-[var(--text-muted)]">{game.igdbAggregatedRatingCount ?? 0} ratings</p></div>}
+            {game?.themes?.length ? <div className="rounded-xl border border-[var(--border)] p-3 col-span-2"><p className="text-[11px] text-[var(--text-secondary)] mb-2">Themes</p><div className="flex flex-wrap gap-1.5">{game.themes.map((item) => <span key={item} className="gv-game-genre">{item}</span>)}</div></div> : null}
+          </div>
+          {game?.storyline && <div><h3 className="text-xs font-bold mb-1.5">Storyline</h3><p className="text-sm leading-6 text-[var(--text-secondary)]">{game.storyline}</p></div>}
+          {(game?.franchise || game?.collection) && <p className="text-xs text-[var(--text-secondary)]">{game.franchise ? `Franchise: ${game.franchise}` : ""}{game.franchise && game.collection ? " · " : ""}{game.collection ? `Collection: ${game.collection}` : ""}</p>}
+          {game?.platformNames?.length ? <p className="text-xs text-[var(--text-secondary)]">Platforms: {game.platformNames.join(", ")}</p> : null}
+          {game?.ageRatings?.length ? <p className="text-xs text-[var(--text-secondary)]">Age ratings: {game.ageRatings.join(" · ")}</p> : null}
+          {(game?.gameModes?.length || game?.playerPerspectives?.length) ? <p className="text-xs text-[var(--text-secondary)]">{game?.gameModes?.length ? `Modes: ${game.gameModes.join(", ")}` : ""}{game?.gameModes?.length && game?.playerPerspectives?.length ? " · " : ""}{game?.playerPerspectives?.length ? `Perspective: ${game.playerPerspectives.join(", ")}` : ""}</p> : null}
+          {game?.screenshots?.length ? <div className="flex gap-3 overflow-x-auto pb-2">{game!.screenshots!.slice(0, 6).map((url, index) => <img key={`${url}-${index}`} src={url} alt={`${game!.title} screenshot ${index + 1}`} loading="lazy" className="w-[min(48%,640px)] min-w-[280px] shrink-0 aspect-video object-cover rounded-xl border border-[var(--border)]" />)}</div> : null}
+          {metadataError && <p className="text-xs text-[var(--text-muted)]">{metadataError}</p>}
+        </Card>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Platform-specific record editor */}
