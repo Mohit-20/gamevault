@@ -689,3 +689,44 @@ npm test
 - **API routes:** Always pass through middleware without auth checks.
 - **Xbox playtime:** OpenXBL's `/achievements/stats/{titleId}` endpoint is the correct endpoint and is being called. Zero playtime for some titles is an API limitation — existing saved values are always preserved.
 - **Friends leaderboard:** Friend stats in `buildLeaderboard` rely on `FriendProfileSummary.stats` which is not populated from Supabase yet. Friends appear in the friends list but not in leaderboard rankings until this is implemented.
+
+
+## 2026-12-30 — IGDB metadata completeness follow-up
+
+- Added IGDB `release_dates.date` as a fallback when `first_release_date` is absent; the earliest valid timestamp is used.
+- Metadata enrichment now reads existing developer, publisher, and release date values before updating the game record. Empty IGDB values no longer overwrite those three existing fields.
+- Applied the same preservation behaviour to local demo persistence.
+- Existing IGDB ratings, screenshots, storyline, and other metadata mapping were left unchanged.
+- Validation status: NOT RUN in this patch environment. Run `npm run typecheck`, `npm test`, and `npm run build` locally before committing.
+
+## 2026-12-30 — IGDB extended metadata (Phase 2)
+
+**Status: IMPLEMENTED IN PATCH — LOCAL VALIDATION PENDING**
+
+- Extended IGDB game queries to request age-rating records, franchise, collection, and platform names.
+- Added domain mappings for age-rating labels, franchise, collection, and platform names.
+- Persisted the new fields on `games` and exposed them through `/api/workspace`.
+- Added display of age ratings, franchise/collection, and supported platform names to the Game Intelligence section.
+- Added Supabase migration `0005_igdb_extended_metadata.sql`.
+- Existing user playtime, sessions, achievements, and separate IGDB rating fields are not changed by this feature.
+- Validation: not run in this environment; apply migration 0005 to the testing Supabase project, then run `npm run typecheck`, `npm test`, and `npm run build` locally.
+
+
+## 2026-12-30 — Global Continuous UI Refinement
+
+- Added a global continuous-content styling layer in `src/app/globals.css`.
+- Generic `gv-card` content surfaces now render without repeated backgrounds, borders, shadows, or rounded containers.
+- Dashboard KPI blocks now read as a grouped metric row with subtle separators instead of four independent cards.
+- Dashboard secondary content sections and supporting panels use the shared page canvas.
+- Achievement rows use a continuous list treatment with subtle separators.
+- Preserved the hero artwork treatment, game artwork tiles, navigation frame, and functional control styling.
+- No application logic, database schema, API routes, PSN/Xbox integrations, or IGDB integration changed.
+- Validation: pending local runtime and responsive visual testing. No test/build success is claimed.
+
+
+## 2026-12-30 — Game Intelligence screenshot strip
+
+- Changed the game screenshot gallery from a responsive two-column grid to a single horizontal row.
+- Screenshots keep their 16:9 aspect ratio and can be browsed horizontally when the row overflows.
+- No other page styling, application logic, API, or database behaviour changed.
+- Validation: not run; verify the gallery in the local browser at desktop and mobile widths.

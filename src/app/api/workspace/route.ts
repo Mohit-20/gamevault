@@ -80,7 +80,7 @@ export async function GET() {
       supabase
         .from("games")
         .select(
-          "id, slug, title, summary, cover_url, hero_url, genres, developer, publisher, release_date, estimated_hours, platform_slugs, metadata_source"
+          "id, slug, title, summary, cover_url, hero_url, genres, developer, publisher, release_date, estimated_hours, platform_slugs, metadata_source, storyline, screenshots, themes, game_modes, player_perspectives, age_ratings, franchise, collection, platform_names, igdb_rating, igdb_rating_count, igdb_aggregated_rating, igdb_aggregated_rating_count, metadata_fetched_at"
         ),
 
       supabase
@@ -607,6 +607,20 @@ export async function GET() {
           estimatedHours: game.estimated_hours,
           platformSlugs: game.platform_slugs ?? [],
           metadataSource: game.metadata_source,
+          storyline: game.storyline ?? null,
+          screenshots: game.screenshots ?? [],
+          themes: game.themes ?? [],
+          gameModes: game.game_modes ?? [],
+          playerPerspectives: game.player_perspectives ?? [],
+          ageRatings: game.age_ratings ?? [],
+          franchise: game.franchise ?? null,
+          collection: game.collection ?? null,
+          platformNames: game.platform_names ?? [],
+          igdbRating: game.igdb_rating ?? null,
+          igdbRatingCount: game.igdb_rating_count ?? null,
+          igdbAggregatedRating: game.igdb_aggregated_rating ?? null,
+          igdbAggregatedRatingCount: game.igdb_aggregated_rating_count ?? null,
+          metadataFetchedAt: game.metadata_fetched_at ?? null,
         })
       ),
 

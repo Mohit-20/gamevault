@@ -4,6 +4,7 @@ import { mutateDb } from "@/lib/data/store";
 import { addGameSchema } from "@/lib/security/validation";
 import { slugify } from "@/lib/utils";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { Game, UserGame } from "@/types/gamevault";
 
 export async function POST(req: NextRequest) {
@@ -154,6 +155,20 @@ export async function POST(req: NextRequest) {
       }
 
       master = inserted;
+    }
+
+    // Preserve the exact IGDB identity so later metadata refreshes never rely on title matching.
+    if (input.igdbId) {
+      const admin = createSupabaseAdminClient();
+      const { error: externalIdError } = await admin
+        .from("game_external_ids")
+        .upsert(
+          { game_id: master.id, provider: "igdb", external_id: String(input.igdbId) },
+          { onConflict: "provider,external_id", ignoreDuplicates: true }
+        );
+      if (externalIdError) {
+        console.error("[GameVault] IGDB external ID mapping failed:", externalIdError.message);
+      }
     }
 
     // Check whether the game is already in this user's library.
