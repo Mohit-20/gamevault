@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readDb } from "@/lib/data/store";
 import { generateAchievementGuide } from "@/lib/ai/engine";
+import { decryptSecret } from "@/lib/security/crypto";
 import { checkRateLimit } from "@/lib/security/rate-limit";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import type { UserAiProviderConfig, UserAiProviderSlug } from "@/lib/ai/types";
 
 export const maxDuration = 30;
 
@@ -122,12 +124,35 @@ export async function POST(
 
     const { data: achievement, error: achError } = await admin
       .from("achievements")
-      .select("id, game_id, platform_slug, title, description, trophy_tier, gamerscore, is_hidden")
+      .select(
+        "id, game_id, platform_slug, title, description, trophy_tier, gamerscore, is_hidden"
+      )
       .eq("id", achievementId)
       .maybeSingle();
 
     if (achError || !achievement) {
       return NextResponse.json({ error: "Achievement not found." }, { status: 404 });
+    }
+
+    // Resolve the authenticated user's own encrypted AI provider configuration.
+    let userProvider: UserAiProviderConfig | null = null;
+    const { data: aiRow } = await admin
+      .from("user_ai_providers")
+      .select("provider, model_name, encrypted_api_key, status")
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (aiRow?.encrypted_api_key && aiRow.status !== "disconnected") {
+      try {
+        const decryptedKey = decryptSecret(String(aiRow.encrypted_api_key));
+        userProvider = {
+          provider: aiRow.provider as UserAiProviderSlug,
+          apiKey: decryptedKey,
+          modelName: aiRow.model_name ? String(aiRow.model_name) : null,
+        };
+      } catch {
+        userProvider = null;
+      }
     }
 
     const { data: game } = await admin
@@ -144,10 +169,11 @@ export async function POST(
       trophyTier: achievement.trophy_tier,
       gamerscore: achievement.gamerscore,
       isHidden: Boolean(achievement.is_hidden),
+      userProvider,
     });
 
-    // Persist cache only if guide succeeded or table exists; never touch user_achievements.
-    if (guide.status !== "unavailable" || guide.provider !== "unavailable") {
+    // Persist cache only when a real provider responded; never touch user_achievements.
+    if (guide.provider !== "unavailable" && guide.status !== "unavailable") {
       await admin.from("achievement_guides").upsert(
         {
           achievement_id: achievement.id,
@@ -177,7 +203,7 @@ export async function POST(
     return NextResponse.json({ cached: false, guide });
   }
 
-  // Local demo mode fallback
+  // Local demo mode fallback: prompt user to sign in and configure in Settings.
   const db = readDb();
   const ach = db.achievements.find((a) => a.id === achievementId);
   if (!ach) {
@@ -192,6 +218,7 @@ export async function POST(
     trophyTier: ach.trophyTier,
     gamerscore: ach.gamerscore,
     isHidden: ach.isHidden,
+    userProvider: null,
   });
 
   return NextResponse.json({ cached: false, guide });

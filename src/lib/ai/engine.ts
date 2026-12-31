@@ -5,7 +5,10 @@ import { buildReferenceSources } from "@/lib/ai/research";
 import type {
   AiGuideProvider,
   AiGuideResult,
+  ConnectionTestResult,
   GuideGenerationInput,
+  UserAiProviderConfig,
+  UserAiProviderSlug,
 } from "@/lib/ai/types";
 
 const aiOutputSchema = z.object({
@@ -33,28 +36,28 @@ const aiOutputSchema = z.object({
   aiInferences: z.array(z.string()).max(8).default([]),
 });
 
-const PROVIDERS: Record<"gemini" | "groq", AiGuideProvider> = {
+const PROVIDERS: Record<UserAiProviderSlug, AiGuideProvider> = {
   gemini: geminiProvider,
   groq: groqProvider,
 };
 
 const CACHE_TTL_DAYS = 14;
 
-export function resolveConfiguredProvider(): AiGuideProvider | null {
-  const preferred = process.env.AI_GUIDE_PROVIDER?.trim().toLowerCase();
-  if (preferred === "gemini" && geminiProvider.isConfigured()) {
-    return geminiProvider;
-  }
-  if (preferred === "groq" && groqProvider.isConfigured()) {
-    return groqProvider;
-  }
-  if (geminiProvider.isConfigured()) return PROVIDERS.gemini;
-  if (groqProvider.isConfigured()) return PROVIDERS.groq;
-  return null;
+export function getAiProvider(slug: UserAiProviderSlug): AiGuideProvider {
+  return PROVIDERS[slug];
+}
+
+export async function testAiProviderConnection(
+  providerSlug: UserAiProviderSlug,
+  apiKey: string
+): Promise<ConnectionTestResult> {
+  const provider = PROVIDERS[providerSlug];
+  return provider.testConnection(apiKey);
 }
 
 export function buildGuidePrompt(input: GuideGenerationInput): string {
-  const kindLabel = input.platformSlug === "psn" ? "PlayStation Trophy" : "Xbox Achievement";
+  const kindLabel =
+    input.platformSlug === "psn" ? "PlayStation Trophy" : "Xbox Achievement";
   const valueLabel =
     input.platformSlug === "psn"
       ? input.trophyTier
@@ -75,7 +78,7 @@ export function buildGuidePrompt(input: GuideGenerationInput): string {
     "Rules:",
     "- Do NOT copy copyrighted walkthrough text verbatim; write concise original instructions.",
     "- Separate verifiedFacts (directly stated by the official description/metadata) from aiInferences (strategy/advice from general knowledge).",
-    "- If you are not sure how to unlock it or information is missing, set status to \"incomplete\" or \"unavailable\" and confidence to \"low\".",
+    '- If you are not sure how to unlock it or information is missing, set status to "incomplete" or "unavailable" and confidence to "low".',
     "- Never assume an achievement is missable or difficulty-locked without clear support; use null when unsure.",
     "- Set containsSpoilers=true if the guidance mentions late-game story events, endings, or hidden plot twists.",
     "",
@@ -108,6 +111,7 @@ export async function generateAchievementGuide(params: {
   trophyTier: "bronze" | "silver" | "gold" | "platinum" | null;
   gamerscore: number | null;
   isHidden: boolean;
+  userProvider: UserAiProviderConfig | null;
 }): Promise<AiGuideResult> {
   const now = new Date();
   const sources = buildReferenceSources({
@@ -116,14 +120,13 @@ export async function generateAchievementGuide(params: {
     platformSlug: params.platformSlug,
   });
 
-  const provider = resolveConfiguredProvider();
-  if (!provider) {
+  if (!params.userProvider || !params.userProvider.apiKey.trim()) {
     return {
       provider: "unavailable",
       modelName: null,
       status: "unavailable",
       summary:
-        "No AI guide provider is configured on the server. Add GEMINI_API_KEY or GROQ_API_KEY to enable automated guides.",
+        "Configure your personal Google Gemini or Groq API key in Settings → AI Gaming Guide to generate unlock guides.",
       steps: [],
       prerequisites: [],
       stage: "unknown",
@@ -138,18 +141,29 @@ export async function generateAchievementGuide(params: {
       sources,
       retrievedAt: now.toISOString(),
       expiresAt: buildExpiresAt(now),
-      errorMessage: "AI provider not configured.",
+      errorMessage: "No AI provider configured for this account.",
     };
   }
 
+  const provider = PROVIDERS[params.userProvider.provider];
+
   try {
     const prompt = buildGuidePrompt({
-      ...params,
+      gameTitle: params.gameTitle,
+      platformSlug: params.platformSlug,
+      achievementTitle: params.achievementTitle,
+      achievementDescription: params.achievementDescription,
+      trophyTier: params.trophyTier,
+      gamerscore: params.gamerscore,
+      isHidden: params.isHidden,
       sources,
       sourceNotes: [],
     });
 
-    const { text, modelName } = await provider.generate(prompt);
+    const { text, modelName } = await provider.generate(prompt, {
+      apiKey: params.userProvider.apiKey,
+      modelName: params.userProvider.modelName,
+    });
     const cleaned = text.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
     const rawJson = JSON.parse(cleaned) as unknown;
     const parsed = aiOutputSchema.parse(rawJson);

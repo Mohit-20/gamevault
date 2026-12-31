@@ -76,6 +76,10 @@ export async function POST() {
               .or(`requester_id.eq.${user.id},addressee_id.eq.${user.id}`),
         },
         {
+          table: "user_ai_providers",
+          deleteFn: () => admin.from("user_ai_providers").delete().eq("user_id", user.id),
+        },
+        {
           table: "connected_accounts",
           deleteFn: () => admin.from("connected_accounts").delete().eq("user_id", user.id),
         },

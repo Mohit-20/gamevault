@@ -14,6 +14,7 @@ import {
   Upload,
 } from "lucide-react";
 import { useGameVault } from "@/components/providers/gamevault-provider";
+import { AiProviderCard } from "@/components/settings/ai-provider-card";
 import {
   Button,
   Card,
@@ -542,6 +543,9 @@ export default function SettingsPage() {
           </div>
         </div>
       </Card>
+
+      {/* AI Gaming Guide (Per-User Encrypted Provider Keys) */}
+      <AiProviderCard onToast={toast} />
 
       {/* CSV Playtime Import */}
       <Card className="space-y-4">

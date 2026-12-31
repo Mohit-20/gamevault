@@ -800,3 +800,44 @@ npm test
 1. Run `npm install && npm run typecheck && npm test && npm run build`.
 2. Apply Supabase migrations in order: re-run hardened `0003_friends_supabase_api.sql` (if pending), then run `0006_trophy_hunting.sql` and `0007_achievement_guides.sql`.
 3. Optionally set `GEMINI_API_KEY` or `GROQ_API_KEY` (and `AI_GUIDE_PROVIDER`) in Vercel env vars for AI guides.
+
+
+---
+
+## Session 11 — Per-User Encrypted AI Gaming Guide Configuration
+
+**Date:** 2026-12-31
+**Status:** `FIXED — TESTING PENDING`
+
+### Problem
+The previous Phase 3 AI Gaming Guide implementation required users to configure global server environment variables (`AI_GUIDE_PROVIDER`, `GEMINI_API_KEY`, `GROQ_API_KEY`) instead of configuring their own provider and API key in the GameVault Settings UI.
+
+### Architecture Change
+Moved AI provider configuration to per-user encrypted credentials persisted in Supabase:
+- **Database (`supabase/migrations/0008_user_ai_providers.sql`):**
+  - Added `public.user_ai_providers` keyed by unique `user_id` (`provider` in `('gemini', 'groq')`, `model_name`, `encrypted_api_key`, `key_hint`, `status`, `last_tested_at`, `last_error`).
+  - Enabled Row Level Security (`user_ai_providers_select_own`, `user_ai_providers_delete_own`); writes go strictly through server API routes using the service role so plaintext keys cannot be inserted bypassing encryption.
+  - Added `public.user_ai_providers_safe` view (`security_invoker = true`) omitting `encrypted_api_key`, revoked from `anon`/`public`, granted `SELECT` to `authenticated`.
+- **Encryption:** Reused existing `src/lib/security/crypto.ts` (`encryptSecret`, `decryptSecret`, `hasEncryptionKey`, `maskToken` using AES-256-GCM and server-only `ENCRYPTION_KEY`).
+- **Dynamic Providers:**
+  - `src/lib/ai/types.ts`: Added `UserAiProviderSlug`, `UserAiProviderConfig`, `UserAiProviderSafe`, `ConnectionTestResult`; updated `AiGuideProvider` to receive per-user `{ apiKey, modelName? }` and implement `testConnection(apiKey)`.
+  - `src/lib/ai/providers/gemini.ts`: Removed `process.env.GEMINI_API_KEY`; added live `testConnection()` against `GET https://generativelanguage.googleapis.com/v1beta/models` using `x-goog-api-key` header (10s timeout).
+  - `src/lib/ai/providers/groq.ts`: Removed `process.env.GROQ_API_KEY`; added live `testConnection()` against `GET https://api.groq.com/openai/v1/models` using `Authorization: Bearer` header (10s timeout).
+  - `src/lib/ai/engine.ts`: Removed `AI_GUIDE_PROVIDER`/`GEMINI_API_KEY`/`GROQ_API_KEY` env-var dependencies; added `testAiProviderConnection()` and required per-user `UserAiProviderConfig | null`.
+- **API Routes:**
+  - `src/app/api/integrations/ai/route.ts` (created):
+    - `GET`: returns safe metadata from `user_ai_providers_safe` (never returns raw or encrypted keys).
+    - `POST action="test"`: tests entered key or currently saved encrypted key against the selected provider.
+    - `POST action="save"`: checks `hasEncryptionKey()`, runs live connection test first, encrypts with AES-256-GCM, stores masked `key_hint`, upserts `user_ai_providers`.
+    - `DELETE`: disconnects provider and deletes the user's encrypted row.
+  - `src/app/api/guides/[achievementId]/route.ts`: Loads the authenticated user's `user_ai_providers` row server-side, decrypts `encrypted_api_key` in memory, passes it to `generateAchievementGuide()`.
+  - `src/app/api/account/reset/route.ts`: Deletes the user's `user_ai_providers` row during account reset.
+- **Settings UI:**
+  - `src/components/settings/ai-provider-card.tsx` (created): Provider selector (Google Gemini / Groq), password API key input with show/hide toggle, official API key links (`https://aistudio.google.com/apikey`, `https://console.groq.com/keys`), Test Connection, Save Configuration, Replace API Key, Disconnect, connection status indicator, clear warnings when migration or `ENCRYPTION_KEY` is pending.
+  - `src/app/settings/page.tsx`: Mounted `<AiProviderCard onToast={toast} />` below Connected Accounts without redesigning unrelated sections.
+- **Environment Example:**
+  - `.env.example`: Removed `AI_GUIDE_PROVIDER`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GROQ_API_KEY`, `GROQ_MODEL`.
+
+### Verification Limitations
+- `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` could **not** be executed because `node_modules` is not installed in this sandbox.
+- Migration `supabase/migrations/0008_user_ai_providers.sql` has **not** been applied to Supabase.

@@ -1,5 +1,31 @@
 export type AiProviderName = "gemini" | "groq" | "openai" | "unavailable";
 
+export type UserAiProviderSlug = "gemini" | "groq";
+
+export interface UserAiProviderConfig {
+  provider: UserAiProviderSlug;
+  apiKey: string;
+  modelName?: string | null;
+}
+
+export interface UserAiProviderSafe {
+  provider: UserAiProviderSlug;
+  modelName: string | null;
+  keyHint: string;
+  status: "connected" | "error" | "disconnected";
+  lastTestedAt: string | null;
+  lastError: string | null;
+  updatedAt: string;
+}
+
+export interface ConnectionTestResult {
+  ok: boolean;
+  provider: UserAiProviderSlug;
+  status: number | null;
+  message: string;
+  errorType?: "auth" | "rate_limit" | "network" | "outage" | "invalid";
+}
+
 export type HuntingStage =
   | "unassigned"
   | "story"
@@ -55,7 +81,11 @@ export interface AiGuideResult {
 }
 
 export interface AiGuideProvider {
-  name: Exclude<AiProviderName, "unavailable">;
-  isConfigured: () => boolean;
-  generate: (prompt: string) => Promise<{ text: string; modelName: string }>;
+  name: UserAiProviderSlug;
+  defaultModel: string;
+  generate: (
+    prompt: string,
+    credentials: { apiKey: string; modelName?: string | null }
+  ) => Promise<{ text: string; modelName: string }>;
+  testConnection: (apiKey: string) => Promise<ConnectionTestResult>;
 }
