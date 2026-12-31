@@ -2,42 +2,59 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Consolidated GameVault semantic design tokens (aligned with DESIGN.md) */
 :root {
-  --bg: #faf9f6;
+  --bg: #f7f5fb;
   --surface: #ffffff;
-  --surface-subtle: #f3f2ed;
-  --surface-hover: #eceae3;
-  --border: #e5e2da;
-  --border-strong: #d3cec2;
-  --text: #171614;
-  --text-secondary: #5c5952;
-  --text-muted: #8a867e;
-  --accent: #7652df;
+  --surface-elevated: #ffffff;
+  --surface-subtle: #f5f2fb;
+  --surface-hover: #eee9fa;
+  --border: #e8e2f1;
+  --border-strong: #d6cbe8;
+  --text: #211b2d;
+  --text-secondary: #5c5468;
+  --text-muted: #6a6277; /* WCAG AA >= 5.3:1 on --bg and --surface */
+  --accent: #6241c7; /* WCAG AA >= 5.7:1 on --accent-soft and --surface */
   --accent-soft: #f0eaff;
   --accent-fg: #ffffff;
+  --success: #116b3b;
+  --success-soft: #e8f7ee;
+  --warning: #8f5600;
+  --warning-soft: #fff5df;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --focus: #6241c7;
   --ps: #0052cc;
   --xbox: #107c41;
-  --shadow-card: 0 1px 2px rgba(23, 22, 20, 0.04), 0 4px 16px rgba(23, 22, 20, 0.035);
-  --shadow-hover: 0 8px 28px rgba(23, 22, 20, 0.09);
+  --shadow-card: 0 2px 8px rgba(53, 35, 83, 0.035), 0 12px 32px rgba(53, 35, 83, 0.055);
+  --shadow-hover: 0 14px 36px rgba(77, 49, 140, 0.13);
 }
 
 .dark {
-  --bg: #121210;
-  --surface: #1a1917;
-  --surface-subtle: #23221f;
-  --surface-hover: #2b2925;
-  --border: #2e2c28;
-  --border-strong: #403d37;
-  --text: #f4f2ec;
-  --text-secondary: #b6b2a8;
-  --text-muted: #837f76;
+  --bg: #15121c;
+  --surface: #201b2a;
+  --surface-elevated: #282235;
+  --surface-subtle: #292333;
+  --surface-hover: #342b43;
+  --border: #393044;
+  --border-strong: #514463;
+  --text: #f6f2fc;
+  --text-secondary: #c1b7d0;
+  --text-muted: #9b90ad;
   --accent: #ad96ff;
-  --accent-soft: #2b2245;
-  --accent-fg: #0e131a;
+  --accent-soft: #34294f;
+  --accent-fg: #17121f;
+  --success: #4ade80;
+  --success-soft: #173b2a;
+  --warning: #fbbf24;
+  --warning-soft: #45371f;
+  --danger: #f87171;
+  --danger-soft: #3f1d22;
+  --focus: #ad96ff;
   --ps: #4d8ef0;
   --xbox: #2eb86c;
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 20px rgba(0, 0, 0, 0.22);
-  --shadow-hover: 0 10px 30px rgba(0, 0, 0, 0.4);
+  --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.2), 0 14px 36px rgba(0, 0, 0, 0.16);
+  --shadow-hover: 0 14px 38px rgba(0, 0, 0, 0.34);
 }
 
 @theme inline {
@@ -45,10 +62,17 @@
   --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
   --color-background: var(--bg);
   --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
   --color-surface-subtle: var(--surface-subtle);
+  --color-border: var(--border);
   --color-border-hairline: var(--border);
   --color-foreground: var(--text);
   --color-muted: var(--text-muted);
+  --color-accent: var(--accent);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-focus: var(--focus);
 }
 
 html,
@@ -100,15 +124,8 @@ body {
 
 
 /* GameVault 2.0 — editorial visual system */
-:root {
-  --shadow-card: 0 2px 8px rgba(52, 34, 94, .045), 0 14px 36px rgba(52, 34, 94, .055);
-  --shadow-hover: 0 12px 34px rgba(77, 49, 140, .13);
-}
-.dark {
-  --shadow-card: 0 2px 10px rgba(0,0,0,.22), 0 14px 36px rgba(0,0,0,.16);
-  --shadow-hover: 0 14px 38px rgba(0,0,0,.32);
-}
-.gv-dashboard { --accent: #7652df; }
+/* Shadow tokens consolidated at top of file */
+/* .gv-dashboard inherits canonical --accent */
 .gv-dashboard > section { animation: gv-rise .55s both; }
 .gv-dashboard > section:nth-of-type(2) { animation-delay: .04s; }
 .gv-dashboard > section:nth-of-type(3) { animation-delay: .08s; }
@@ -185,38 +202,7 @@ body {
 
 
 /* GameVault 2.0 — full dashboard and application-shell presentation */
-:root {
-  --accent: #7652df;
-  --accent-soft: #f0eaff;
-  --accent-fg: #fff;
-  --bg: #f7f5fb;
-  --surface: #ffffff;
-  --surface-subtle: #f5f2fb;
-  --surface-hover: #eee9fa;
-  --border: #e8e2f1;
-  --border-strong: #d6cbe8;
-  --text: #211b2d;
-  --text-secondary: #6c6478;
-  --text-muted: #938a9f;
-  --shadow-card: 0 2px 8px rgba(53, 35, 83, .035), 0 12px 32px rgba(53, 35, 83, .055);
-  --shadow-hover: 0 14px 36px rgba(77, 49, 140, .13);
-}
-.dark {
-  --bg: #15121c;
-  --surface: #201b2a;
-  --surface-subtle: #292333;
-  --surface-hover: #342b43;
-  --border: #393044;
-  --border-strong: #514463;
-  --text: #f6f2fc;
-  --text-secondary: #c1b7d0;
-  --text-muted: #9388a4;
-  --accent: #ad96ff;
-  --accent-soft: #34294f;
-  --accent-fg: #17121f;
-  --shadow-card: 0 2px 10px rgba(0,0,0,.2), 0 14px 36px rgba(0,0,0,.16);
-  --shadow-hover: 0 14px 38px rgba(0,0,0,.34);
-}
+/* Color tokens consolidated at top of file (WCAG AA compliant) */
 
 html, body { min-height: 100%; }
 body { background: var(--bg); }
@@ -1699,5 +1685,24 @@ body,
 
   .gv-dashboard .gv-week-bar-track {
     height: 56px;
+  }
+}
+
+/* ============================================================================
+   DESIGN.md Accessibility Baseline — Focus-visible & Reduced Motion
+   ============================================================================ */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

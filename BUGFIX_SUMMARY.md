@@ -730,3 +730,30 @@ npm test
 - Screenshots keep their 16:9 aspect ratio and can be browsed horizontally when the row overflows.
 - No other page styling, application logic, API, or database behaviour changed.
 - Validation: not run; verify the gallery in the local browser at desktop and mobile widths.
+
+---
+
+## Part E — Session 9 — DESIGN.md Foundation & Accessibility Pass
+
+**Status:** `FIXED — TESTING PENDING`
+**Scope:** Strictly limited to shared design tokens, contrast, keyboard/focus accessibility, reduced-motion, and hover-free interaction baseline per `DESIGN.md` (no global redesign, no navigation or data-layer changes).
+
+### Changes Applied
+1. **`src/app/globals.css`**
+   - Consolidated three duplicate `:root` / `.dark` definitions into one canonical semantic token block covering `DESIGN.md` Section 2 roles: `--color-background`, `--color-surface`, `--color-surface-elevated`, `--color-border`, `--color-foreground`, `--color-muted`, `--color-accent`, `--color-success`, `--color-warning`, `--color-danger`, and `--color-focus`.
+   - Fixed failing WCAG AA contrast ratios in light mode:
+     - `--text-muted`: `#938a9f` (3.29:1) → `#6a6277` (5.79:1 on `#ffffff`, 5.35:1 on `#f7f5fb`).
+     - `--accent`: `#7652df` (4.43:1 on `#f0eaff`) → `#6241c7` (5.78:1 on `#f0eaff`, 6.77:1 on `#ffffff`).
+   - Added a global `:focus-visible` indicator using `--focus` and a global `@media (prefers-reduced-motion: reduce)` rule disabling non-essential animations and transitions app-wide.
+2. **`src/components/ui/primitives.tsx`**
+   - `Button`: added `loading?: boolean` prop (renders spinner via `lucide-react`, sets `disabled` and `aria-busy`), switched danger variant to `var(--danger)`, and added explicit `focus-visible` styling.
+   - `Modal`: added `Tab` / `Shift+Tab` focus trapping, initial focus management on open, focus restoration to the triggering element on close, and elevated surface token (`--surface-elevated`).
+   - `Select`: added `ArrowDown`, `ArrowUp`, `Home`, `End`, and `Escape` keyboard navigation, trigger focus restoration on close/select, and elevated surface token (`--surface-elevated`).
+3. **`src/components/layout/app-shell.tsx`**
+   - Replaced hover-only `onMouseLeave` dismissal on the notifications popover with outside-click + `Escape` key dismissal, `aria-expanded` / `aria-haspopup="dialog"`, `role="dialog"`, `max-w-[calc(100vw-2rem)]` overflow protection, and focus restoration to the trigger button.
+   - Increased mobile header icon button touch targets (`h-10 w-10 sm:h-9 sm:w-9`) and mobile drawer close target (`h-11 w-11`).
+   - Added focus placement on open and focus restoration on `Escape`/close for the mobile navigation drawer.
+
+### Validation Limits
+- `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` were **not executed** because `node_modules` is not present in the provided archive.
+- Visual/screen-reader QA across desktop, tablet, and mobile viewports remains pending in a live Next.js environment.

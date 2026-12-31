@@ -56,6 +56,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = React.useState(false);
   const [notifOpen, setNotifOpen] = React.useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
+  const notifContainerRef = React.useRef<HTMLDivElement>(null);
+  const notifTriggerRef = React.useRef<HTMLButtonElement>(null);
+  const mobileMenuTriggerRef = React.useRef<HTMLButtonElement>(null);
+  const mobileDrawerCloseRef = React.useRef<HTMLButtonElement>(null);
   const { theme, setTheme } = useTheme();
   const [mounted, setMounted] = React.useState(false);
   const {
@@ -93,12 +97,44 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   React.useEffect(() => {
-    if (!mobileMenuOpen) return;
+    if (!notifOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (!notifContainerRef.current?.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMobileMenuOpen(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setNotifOpen(false);
+        notifTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [notifOpen]);
+
+  React.useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      mobileDrawerCloseRef.current?.focus();
+    });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMobileMenuOpen(false);
+        mobileMenuTriggerRef.current?.focus();
+      }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [mobileMenuOpen]);
 
   // Auth pages get a clean distraction-free layout
@@ -310,7 +346,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   ? `Theme: ${theme ?? "light"} (click to switch)`
                   : "Switch theme"
               }
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--surface-subtle)] transition cursor-pointer"
+              className="inline-flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
             >
               {!mounted ? (
                 <Sun className="h-4 w-4" />
@@ -324,22 +360,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
 
             {/* Notifications */}
-            <div className="relative">
+            <div ref={notifContainerRef} className="relative">
               <button
+                ref={notifTriggerRef}
+                type="button"
                 onClick={markNotificationsRead}
                 aria-label="Notifications"
-                className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--surface-subtle)] transition cursor-pointer"
+                aria-expanded={notifOpen}
+                aria-haspopup="dialog"
+                className="relative inline-flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
               >
-                <Bell className="h-4 w-4" />
+                <Bell className="h-4 w-4" aria-hidden="true" />
                 {unreadCount > 0 && (
-                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500" />
+                  <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--danger)]" aria-hidden="true" />
                 )}
               </button>
 
               {notifOpen && (
                 <div
-                  className="gv-card absolute right-0 mt-2 w-80 p-3 shadow-xl z-40"
-                  onMouseLeave={() => setNotifOpen(false)}
+                  role="dialog"
+                  aria-label="Notifications"
+                  className="gv-card bg-[var(--surface-elevated)] absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] p-3 shadow-xl z-40"
                 >
                   <div className="flex items-center justify-between px-1 pb-2 border-b border-[var(--border)]">
                     <span className="text-xs font-semibold">Notifications</span>
@@ -447,6 +488,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           );
         })}
         <button
+          ref={mobileMenuTriggerRef}
           type="button"
           onClick={() => setMobileMenuOpen(true)}
           aria-label="Open navigation menu"
@@ -495,10 +537,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
             <button
+              ref={mobileDrawerCloseRef}
               type="button"
-              onClick={() => setMobileMenuOpen(false)}
+              onClick={() => {
+                setMobileMenuOpen(false);
+                mobileMenuTriggerRef.current?.focus();
+              }}
               aria-label="Close navigation menu"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] cursor-pointer"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-secondary)] cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>

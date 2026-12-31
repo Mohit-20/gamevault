@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Award, X, ChevronDown, Check, Search } from "lucide-react";
+import { Award, X, ChevronDown, Check, Search, Loader2 } from "lucide-react";
 import {
   cn,
   getDataSourceMeta,
@@ -19,10 +19,14 @@ export function Button({
   className,
   variant = "primary",
   size = "md",
+  loading = false,
+  disabled,
+  children,
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: "primary" | "secondary" | "ghost" | "danger" | "outline";
   size?: "sm" | "md" | "lg" | "icon";
+  loading?: boolean;
 }) {
   const variants = {
     primary:
@@ -34,7 +38,7 @@ export function Button({
     ghost:
       "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--surface-subtle)] border border-transparent",
     danger:
-      "bg-red-600 text-white hover:bg-red-700 border border-transparent",
+      "bg-[var(--danger)] text-white hover:opacity-90 border border-transparent",
   };
   const sizes = {
     sm: "h-8 px-3 text-xs rounded-lg gap-1.5",
@@ -45,14 +49,19 @@ export function Button({
 
   return (
     <button
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
       className={cn(
-        "inline-flex items-center justify-center font-medium transition-all cursor-pointer disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap",
+        "inline-flex items-center justify-center font-medium transition-colors duration-200 cursor-pointer disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]",
         variants[variant],
         sizes[size],
         className
       )}
       {...props}
-    />
+    >
+      {loading && <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />}
+      {children}
+    </button>
   );
 }
 
@@ -121,6 +130,8 @@ export function Select({
   const [open, setOpen] = React.useState(false);
   const [search, setSearch] = React.useState("");
   const rootRef = React.useRef<HTMLDivElement>(null);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const optionRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
   const selectedValue = String(value ?? internalValue);
   const selected = options.find((option) => option.value === selectedValue) ?? options[0];
   const searchable = options.length > 7;
@@ -128,13 +139,25 @@ export function Select({
     !searchable || String(option.label ?? "").toLowerCase().includes(search.toLowerCase())
   );
 
+  const closeAndRestoreFocus = React.useCallback(() => {
+    setOpen(false);
+    setSearch("");
+    triggerRef.current?.focus();
+  }, []);
+
   React.useEffect(() => {
     if (!open) return;
     const handlePointer = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+      if (!rootRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+        setSearch("");
+      }
     };
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeAndRestoreFocus();
+      }
     };
     document.addEventListener("mousedown", handlePointer);
     document.addEventListener("keydown", handleKey);
@@ -142,19 +165,35 @@ export function Select({
       document.removeEventListener("mousedown", handlePointer);
       document.removeEventListener("keydown", handleKey);
     };
-  }, [open]);
+  }, [open, closeAndRestoreFocus]);
 
   const choose = (nextValue: string) => {
     setInternalValue(nextValue);
     onChange?.({ target: { value: nextValue, name: name ?? "" } } as React.ChangeEvent<HTMLSelectElement>);
-    setOpen(false);
-    setSearch("");
+    closeAndRestoreFocus();
+  };
+
+  const handleOptionKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      optionRefs.current[(index + 1) % visibleOptions.length]?.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      optionRefs.current[(index - 1 + visibleOptions.length) % visibleOptions.length]?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      optionRefs.current[0]?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      optionRefs.current[visibleOptions.length - 1]?.focus();
+    }
   };
 
   return (
     <div ref={rootRef} className={cn("gv-select-root relative inline-block min-w-[150px] max-w-full", className?.includes("w-full") && "w-full")}>
       <input type="hidden" name={name} value={selectedValue} />
       <button
+        ref={triggerRef}
         id={id}
         type="button"
         disabled={disabled}
@@ -162,6 +201,13 @@ export function Select({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            setOpen(true);
+            window.requestAnimationFrame(() => optionRefs.current[0]?.focus());
+          }
+        }}
         className={cn(
           "gv-select-trigger flex h-10 w-full items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-left text-sm text-[var(--text)] shadow-sm transition-all hover:border-[var(--accent)]/50 hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/25 disabled:cursor-not-allowed disabled:opacity-50",
           open && "!border-[var(--accent)] ring-2 ring-[var(--accent)]/15",
@@ -172,7 +218,7 @@ export function Select({
         <ChevronDown className={cn("h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform duration-200", open && "rotate-180 text-[var(--accent)]")} />
       </button>
       {open && (
-        <div className="gv-select-menu absolute left-0 top-[calc(100%+8px)] z-[80] w-full min-w-[220px] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-2xl shadow-black/15 animate-in fade-in slide-in-from-top-1 duration-150">
+        <div className="gv-select-menu absolute left-0 top-[calc(100%+8px)] z-[80] w-full min-w-[220px] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] p-1.5 shadow-2xl shadow-black/15 animate-in fade-in slide-in-from-top-1 duration-150">
           {searchable && (
             <div className="relative px-1 pb-1.5">
               <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
@@ -180,10 +226,10 @@ export function Select({
             </div>
           )}
           <div role="listbox" aria-label={ariaLabel ?? "Options"} className="max-h-64 overflow-y-auto">
-            {visibleOptions.map((option) => {
+            {visibleOptions.map((option, index) => {
               const active = option.value === selectedValue;
               return (
-                <button key={option.value} type="button" role="option" aria-selected={active} disabled={option.disabled} onClick={() => choose(option.value)} className={cn("flex min-h-10 w-full items-center justify-between gap-3 rounded-xl px-3 text-left text-sm transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-40", active ? "bg-[var(--accent-soft)] font-semibold text-[var(--accent)]" : "text-[var(--text)]")}>
+                <button ref={(el) => { optionRefs.current[index] = el; }} key={option.value} type="button" role="option" aria-selected={active} disabled={option.disabled} onClick={() => choose(option.value)} onKeyDown={(event) => handleOptionKeyDown(event, index)} className={cn("flex min-h-10 w-full items-center justify-between gap-3 rounded-xl px-3 text-left text-sm transition-colors hover:bg-[var(--surface-hover)] focus-visible:bg-[var(--surface-hover)] disabled:opacity-40", active ? "bg-[var(--accent-soft)] font-semibold text-[var(--accent)]" : "text-[var(--text)]")}>
                   <span className="truncate">{option.label}</span>
                   {active && <Check className="h-4 w-4 shrink-0" />}
                 </button>
@@ -372,13 +418,55 @@ export function Modal({
   children: React.ReactNode;
   maxWidth?: string;
 }) {
+  const dialogRef = React.useRef<HTMLDivElement>(null);
+  const previousFocusRef = React.useRef<HTMLElement | null>(null);
+
   React.useEffect(() => {
     if (!open) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const getFocusable = () =>
+      Array.from(
+        dialogRef.current?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        ) ?? []
+      ).filter((el) => el.offsetParent !== null);
+
+    const frame = window.requestAnimationFrame(() => {
+      const focusable = getFocusable();
+      (focusable[0] ?? dialogRef.current)?.focus();
+    });
+
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === "Tab") {
+        const focusable = getFocusable();
+        if (focusable.length === 0) {
+          e.preventDefault();
+          dialogRef.current?.focus();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", onKey);
+      previousFocusRef.current?.focus();
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -391,11 +479,13 @@ export function Modal({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        tabIndex={-1}
         className={cn(
-          "gv-card w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl",
+          "gv-card bg-[var(--surface-elevated)] w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl focus:outline-none",
           maxWidth
         )}
       >
