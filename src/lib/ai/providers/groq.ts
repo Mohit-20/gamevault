@@ -24,14 +24,13 @@ export const groqProvider: AiGuideProvider = {
       },
       body: JSON.stringify({
         model: modelName,
-        temperature: 0.15,
-        max_tokens: 1800,
-        response_format: { type: "json_object" },
+        temperature: 0.35,
+        max_tokens: 3000,
         messages: [
           {
             role: "system",
             content:
-              "You are an experienced trophy and achievement walkthrough author. Return valid JSON only. Explain HOW to unlock the exact achievement with concrete, actionable steps. Never merely restate the official description, and never invent mission names, NPCs, or requirements when uncertain.",
+              "You are an experienced gaming guide assistant answering just like a helpful conversational AI. Give thorough, clear, practical step-by-step trophy and achievement walkthroughs using natural language and clean Markdown headings. Never merely restate the official description, and do not invent details when information is unavailable.",
           },
           { role: "user", content: prompt },
         ],

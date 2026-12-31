@@ -154,14 +154,110 @@ function extractGuideSections(guide: CachedGuide): ParsedGuideSections {
   };
 }
 
-function confidenceBadgeClass(confidence: GuideConfidence): string {
-  if (confidence === "high") {
-    return "bg-emerald-500/10 text-emerald-800 border border-emerald-500/25";
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.map((tok, i) => {
+    if (tok.startsWith("**") && tok.endsWith("**") && tok.length > 4) {
+      return (
+        <strong key={i} className="font-semibold text-[var(--text)]">
+          {tok.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (tok.startsWith("`") && tok.endsWith("`") && tok.length > 2) {
+      return (
+        <code
+          key={i}
+          className="rounded bg-[var(--surface-subtle)] px-1 py-0.5 font-mono text-[11px]"
+        >
+          {tok.slice(1, -1)}
+        </code>
+      );
+    }
+    return tok;
+  });
+}
+
+function GuideMarkdown({ text }: { text: string }) {
+  const lines = text.replace(/\r/g, "").split("\n");
+  const blocks: React.ReactNode[] = [];
+  let bullets: string[] = [];
+  let numbered: string[] = [];
+  let keyIdx = 0;
+
+  const flushLists = () => {
+    if (bullets.length > 0) {
+      blocks.push(
+        <ul
+          key={`ul-${keyIdx++}`}
+          className="list-disc space-y-1 pl-5 text-[12px] leading-relaxed text-[var(--text-secondary)]"
+        >
+          {bullets.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ul>
+      );
+      bullets = [];
+    }
+    if (numbered.length > 0) {
+      blocks.push(
+        <ol
+          key={`ol-${keyIdx++}`}
+          className="list-decimal space-y-1.5 pl-5 text-[12px] leading-relaxed text-[var(--text)]"
+        >
+          {numbered.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ol>
+      );
+      numbered = [];
+    }
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      flushLists();
+      continue;
+    }
+    const headingMatch = line.match(/^#{1,4}\s+(.+)$/);
+    if (headingMatch?.[1]) {
+      flushLists();
+      blocks.push(
+        <h4
+          key={`h-${keyIdx++}`}
+          className="pt-2 text-[12px] font-bold text-[var(--text)] first:pt-0"
+        >
+          {renderInlineMarkdown(headingMatch[1])}
+        </h4>
+      );
+      continue;
+    }
+    const bulletMatch = line.match(/^[-*•]\s+(.+)$/);
+    if (bulletMatch?.[1]) {
+      if (numbered.length > 0) flushLists();
+      bullets.push(bulletMatch[1]);
+      continue;
+    }
+    const numMatch = line.match(/^\d+\.\s+(.+)$/);
+    if (numMatch?.[1]) {
+      if (bullets.length > 0) flushLists();
+      numbered.push(numMatch[1]);
+      continue;
+    }
+    flushLists();
+    blocks.push(
+      <p
+        key={`p-${keyIdx++}`}
+        className="text-[12px] leading-relaxed text-[var(--text)]"
+      >
+        {renderInlineMarkdown(line)}
+      </p>
+    );
   }
-  if (confidence === "medium") {
-    return "bg-amber-500/10 text-amber-800 border border-amber-500/25";
-  }
-  return "bg-[var(--surface-subtle)] text-[var(--text-secondary)] border border-[var(--border)]";
+  flushLists();
+
+  return <div className="space-y-2">{blocks}</div>;
 }
 
 function GuideSection({
@@ -747,14 +843,6 @@ export function TrophyHuntingSection({
                                 {/* Header metadata bar */}
                                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2">
                                   <div className="flex flex-wrap items-center gap-1.5">
-                                    <span
-                                      className={cn(
-                                        "rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
-                                        confidenceBadgeClass(guide.confidence)
-                                      )}
-                                    >
-                                      Confidence: {guide.confidence}
-                                    </span>
                                     <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-semibold uppercase text-[var(--text-muted)]">
                                       {guide.provider}
                                     </span>
@@ -793,9 +881,7 @@ export function TrophyHuntingSection({
 
                                 {/* Quick Overview */}
                                 {guide.summary && (
-                                  <p className="text-[var(--text)] leading-relaxed">
-                                    {guide.summary}
-                                  </p>
+                                  <GuideMarkdown text={guide.summary} />
                                 )}
 
                                 {/* Compact key facts pills (Location, Post-game, Playthroughs) */}

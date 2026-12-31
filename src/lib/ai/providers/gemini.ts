@@ -78,13 +78,10 @@ async function callGeminiEndpoint(params: {
 }): Promise<Response> {
   const body: Record<string, unknown> = {
     contents: [{ parts: [{ text: params.prompt }] }],
-    generationConfig: params.useSearchGrounding
-      ? { temperature: 0.15, maxOutputTokens: 2048 }
-      : {
-          temperature: 0.15,
-          maxOutputTokens: 2048,
-          responseMimeType: "application/json",
-        },
+    generationConfig: {
+      temperature: 0.35,
+      maxOutputTokens: 4096,
+    },
   };
 
   if (params.useSearchGrounding) {
