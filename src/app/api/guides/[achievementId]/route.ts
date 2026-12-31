@@ -202,6 +202,7 @@ export async function POST(
       aiRows.find((r) => Boolean(r.is_default)) ??
       aiRows[0];
 
+    let fallbackProvider: UserAiProviderConfig | null = null;
     if (chosenRow?.encrypted_api_key) {
       try {
         const decryptedKey = decryptSecret(String(chosenRow.encrypted_api_key));
@@ -212,6 +213,20 @@ export async function POST(
         };
       } catch {
         userProvider = null;
+      }
+    }
+
+    const otherRow = aiRows.find((r) => r.provider !== chosenRow?.provider);
+    if (otherRow?.encrypted_api_key) {
+      try {
+        const decryptedBackup = decryptSecret(String(otherRow.encrypted_api_key));
+        fallbackProvider = {
+          provider: otherRow.provider as UserAiProviderSlug,
+          apiKey: decryptedBackup,
+          modelName: otherRow.model_name ? String(otherRow.model_name) : null,
+        };
+      } catch {
+        fallbackProvider = null;
       }
     }
 
@@ -237,6 +252,7 @@ export async function POST(
         typeof uaRes.data?.unlocked === "boolean" ? uaRes.data.unlocked : null,
       forceRefresh: force,
       userProvider,
+      fallbackProvider,
     });
 
     // Persist cache only when a real provider responded; never touch user_achievements.

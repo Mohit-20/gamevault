@@ -187,6 +187,7 @@ export async function generateAchievementGuide(params: {
   isUnlocked?: boolean | null;
   forceRefresh?: boolean;
   userProvider: UserAiProviderConfig | null;
+  fallbackProvider?: UserAiProviderConfig | null;
 }): Promise<AiGuideResult> {
   const now = new Date();
   const fallbackSearchSources = buildReferenceSources({
@@ -339,6 +340,24 @@ export async function generateAchievementGuide(params: {
         groundedSources.length > 0 || groundedSnippets.length > 0,
     };
   } catch (error) {
+    // Automatic secondary-provider failover: if the user configured BOTH Gemini
+    // and Groq and the primary hits 429/503/timeout, seamlessly try the backup.
+    if (
+      params.fallbackProvider &&
+      params.fallbackProvider.apiKey.trim() &&
+      params.fallbackProvider.provider !== params.userProvider.provider
+    ) {
+      try {
+        return await generateAchievementGuide({
+          ...params,
+          userProvider: params.fallbackProvider,
+          fallbackProvider: null,
+        });
+      } catch {
+        // Fall through to report the primary error cleanly.
+      }
+    }
+
     const msg = error instanceof Error ? error.message : "AI guide generation failed.";
     return {
       achievementId: params.achievementId,
@@ -356,10 +375,7 @@ export async function generateAchievementGuide(params: {
       confidence: "low",
       verifiedFacts: [],
       aiInferences: [],
-      sources: fallbackSearchSources.map((s) => ({
-        ...s,
-        retrievalStatus: "discovered",
-      })),
+      sources: [],
       retrievedAt: now.toISOString(),
       expiresAt: buildExpiresAt(now),
       errorMessage: msg,

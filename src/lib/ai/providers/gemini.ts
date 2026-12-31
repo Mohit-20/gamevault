@@ -8,6 +8,13 @@ import type {
 
 export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
 
+const PER_ATTEMPT_TIMEOUT_MS = 14_000;
+const GROUNDED_ATTEMPT_TIMEOUT_MS = 12_000;
+const TOTAL_GEMINI_BUDGET_MS = 34_000;
+const MODELS_CACHE_TTL_MS = 10 * 60 * 1000;
+
+const modelsCache = new Map<string, { models: string[]; expiresAt: number }>();
+
 interface GeminiGenerateResponse {
   candidates?: Array<{
     content?: { parts?: Array<{ text?: string }> };
@@ -25,6 +32,13 @@ interface GeminiGenerateResponse {
   error?: { message?: string };
 }
 
+interface GeminiModelsListResponse {
+  models?: Array<{
+    name?: string;
+    supportedGenerationMethods?: string[];
+  }>;
+}
+
 function extractGroundingData(json: GeminiGenerateResponse): {
   sources: GuideSource[];
   snippets: string[];
@@ -33,7 +47,6 @@ function extractGroundingData(json: GeminiGenerateResponse): {
   const chunks = meta?.groundingChunks ?? [];
   const supports = meta?.groundingSupports ?? [];
 
-  // Attribute grounded snippet text lengths back to their cited chunk index.
   const chunkExcerptLength = new Map<number, number>();
   const snippets: string[] = [];
   const seenSnippets = new Set<string>();
@@ -53,7 +66,11 @@ function extractGroundingData(json: GeminiGenerateResponse): {
     }
   }
 
-  const rawSources: Array<{ title?: string; url?: string; excerptLength?: number }> = [];
+  const rawSources: Array<{
+    title?: string;
+    url?: string;
+    excerptLength?: number;
+  }> = [];
   chunks.forEach((chunk, idx) => {
     if (chunk.web?.uri) {
       rawSources.push({
@@ -70,12 +87,67 @@ function extractGroundingData(json: GeminiGenerateResponse): {
   };
 }
 
+function scoreModelCandidate(name: string): number {
+  const lower = name.toLowerCase();
+  if (/image|tts|audio|live|embed|imagen|veo|robotics|computer/.test(lower)) {
+    return 999;
+  }
+  if (/flash-lite/.test(lower) && !/preview/.test(lower)) return 1;
+  if (/flash/.test(lower) && !/thinking|preview/.test(lower)) return 0;
+  if (/flash-lite/.test(lower)) return 2;
+  if (/flash/.test(lower)) return 3;
+  if (/pro/.test(lower) && !/preview/.test(lower)) return 4;
+  return 5;
+}
+
+async function listAvailableGeminiModels(apiKey: string): Promise<string[]> {
+  // Never store raw API key as cache key; use simple non-secret suffix length hash.
+  const cacheKey = `${apiKey.length}:${apiKey.slice(-6)}`;
+  const cached = modelsCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.models;
+  }
+
+  try {
+    const res = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/models",
+      {
+        method: "GET",
+        headers: { "x-goog-api-key": apiKey },
+        signal: AbortSignal.timeout(6_000),
+        cache: "no-store",
+      }
+    );
+    if (!res.ok) return [];
+    const json = (await res.json()) as GeminiModelsListResponse;
+    const ranked = (json.models ?? [])
+      .filter(
+        (m) =>
+          m.name?.startsWith("models/gemini-") &&
+          (m.supportedGenerationMethods ?? []).includes("generateContent")
+      )
+      .map((m) => m.name!.replace(/^models\//, ""))
+      .filter((name) => scoreModelCandidate(name) < 999)
+      .sort((a, b) => scoreModelCandidate(a) - scoreModelCandidate(b));
+
+    modelsCache.set(cacheKey, {
+      models: ranked,
+      expiresAt: Date.now() + MODELS_CACHE_TTL_MS,
+    });
+    return ranked;
+  } catch {
+    return [];
+  }
+}
+
 async function callGeminiEndpoint(params: {
-  endpoint: string;
+  modelName: string;
   apiKey: string;
   prompt: string;
   useSearchGrounding: boolean;
+  timeoutMs: number;
 }): Promise<Response> {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(params.modelName)}:generateContent`;
   const body: Record<string, unknown> = {
     contents: [{ parts: [{ text: params.prompt }] }],
     generationConfig: {
@@ -85,65 +157,28 @@ async function callGeminiEndpoint(params: {
   };
 
   if (params.useSearchGrounding) {
-    // Official Gemini API native Google Search grounding tool.
-    // Omit responseMimeType when tools is enabled for maximum model compatibility.
     body.tools = [{ google_search: {} }];
   }
 
-  return fetch(params.endpoint, {
+  return fetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       "x-goog-api-key": params.apiKey,
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(params.timeoutMs),
     cache: "no-store",
   });
 }
 
-
-interface GeminiModelsListResponse {
-  models?: Array<{
-    name?: string;
-    supportedGenerationMethods?: string[];
-  }>;
-}
-
-async function resolveAvailableGeminiModel(
-  apiKey: string,
-  failedModel: string
-): Promise<string | null> {
-  try {
-    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
-      method: "GET",
-      headers: { "x-goog-api-key": apiKey },
-      signal: AbortSignal.timeout(8000),
-      cache: "no-store",
-    });
-    if (!res.ok) return null;
-    const json = (await res.json()) as GeminiModelsListResponse;
-    const candidates = (json.models ?? [])
-      .filter(
-        (m) =>
-          m.name?.startsWith("models/gemini-") &&
-          (m.supportedGenerationMethods ?? []).includes("generateContent")
-      )
-      .map((m) => m.name!.replace(/^models\//, ""))
-      .filter((name) => name !== failedModel);
-
-    if (candidates.length === 0) return null;
-
-    // Prefer fast Flash text models first, then any standard Gemini text model.
-    const preferred =
-      candidates.find((n) => /flash/i.test(n) && !/image|tts|audio|live|thinking|preview/i.test(n)) ??
-      candidates.find((n) => /flash/i.test(n) && !/image|tts|audio|live/i.test(n)) ??
-      candidates.find((n) => /pro/i.test(n) && !/image|tts|audio|live/i.test(n)) ??
-      candidates[0];
-    return preferred ?? null;
-  } catch {
-    return null;
-  }
+function isTimeoutError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return (
+    err.name === "TimeoutError" ||
+    err.name === "AbortError" ||
+    /timeout|aborted/i.test(err.message)
+  );
 }
 
 export const geminiProvider: AiGuideProvider = {
@@ -154,89 +189,122 @@ export const geminiProvider: AiGuideProvider = {
     if (!apiKey) {
       throw new Error("Gemini API key is missing.");
     }
-    let modelName = credentials.modelName?.trim() || DEFAULT_GEMINI_MODEL;
-    let endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
 
+    const startedAt = Date.now();
+    const primaryModel = credentials.modelName?.trim() || DEFAULT_GEMINI_MODEL;
     const wantGrounding = options?.useSearchGrounding !== false;
-    let res = await callGeminiEndpoint({
-      endpoint,
-      apiKey,
-      prompt,
-      useSearchGrounding: wantGrounding,
-    });
 
-    // If the default/configured model returns 404 (deprecated or unavailable for this key),
-    // query /v1beta/models and automatically retry with a live supported Gemini model.
-    if (res.status === 404) {
-      const fallbackModel = await resolveAvailableGeminiModel(apiKey, modelName);
-      if (fallbackModel) {
-        console.warn(
-          `[GameVault Gemini] Model "${modelName}" returned 404; retrying with "${fallbackModel}".`
+    const triedModels = new Set<string>();
+    const modelQueue: string[] = [primaryModel];
+    let queueExpanded = false;
+    let lastError = "Gemini service is temporarily unavailable.";
+
+    const remainingMs = () => TOTAL_GEMINI_BUDGET_MS - (Date.now() - startedAt);
+
+    while (modelQueue.length > 0 && triedModels.size < 3 && remainingMs() > 2_500) {
+      const modelName = modelQueue.shift()!;
+      if (triedModels.has(modelName)) continue;
+      triedModels.add(modelName);
+
+      // Build attempt modes: try grounded first (if enabled), then non-grounded fallback on same model.
+      const modes = wantGrounding ? [true, false] : [false];
+
+      for (const useGrounding of modes) {
+        const rem = remainingMs();
+        if (rem <= 2_500) break;
+
+        const timeoutMs = Math.min(
+          useGrounding ? GROUNDED_ATTEMPT_TIMEOUT_MS : PER_ATTEMPT_TIMEOUT_MS,
+          rem
         );
-        modelName = fallbackModel;
-        endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
-        res = await callGeminiEndpoint({
-          endpoint,
-          apiKey,
-          prompt,
-          useSearchGrounding: wantGrounding,
-        });
+
+        let res: Response;
+        try {
+          res = await callGeminiEndpoint({
+            modelName,
+            apiKey,
+            prompt,
+            useSearchGrounding: useGrounding,
+            timeoutMs,
+          });
+        } catch (err) {
+          lastError = isTimeoutError(err)
+            ? `Gemini (${modelName}) timed out.`
+            : "Could not reach Google Gemini.";
+          // If grounded call timed out, immediately retry non-grounded on same model!
+          continue;
+        }
+
+        if (res.ok) {
+          const json = (await res.json()) as GeminiGenerateResponse;
+          const text =
+            json.candidates?.[0]?.content?.parts
+              ?.map((part) => part.text ?? "")
+              .join("")
+              .trim() ?? "";
+
+          if (text) {
+            const { sources, snippets } = extractGroundingData(json);
+            return {
+              text,
+              modelName,
+              groundedSources: sources,
+              groundedSnippets: snippets,
+            };
+          }
+          lastError = "Gemini returned an empty response.";
+          continue;
+        }
+
+        if (res.status === 401 || res.status === 403) {
+          throw new Error("Gemini API key was rejected. Update it in Settings.");
+        }
+
+        if (res.status === 400) {
+          const errText = await res.clone().text().catch(() => "");
+          const isToolError = /google_search|tool|grounding|mime/i.test(errText);
+          if (useGrounding && isToolError) {
+            continue; // Retry non-grounded on same model.
+          }
+          throw new Error("Gemini API key or request was rejected.");
+        }
+
+        if (res.status === 404) {
+          lastError = `Gemini model "${modelName}" is unavailable (404).`;
+          break; // Don't waste time retrying non-grounded on a missing model; move to next model.
+        }
+
+        if (res.status === 429) {
+          lastError = "Gemini rate limit reached. Try again later.";
+          // If grounded call hit 429, immediately try non-grounded on the same model!
+          if (useGrounding) continue;
+          break; // Otherwise move to next model candidate (e.g. flash-lite).
+        }
+
+        if (res.status >= 500) {
+          lastError = "Gemini service is temporarily unavailable.";
+          if (useGrounding) continue;
+          break;
+        }
+
+        lastError = `Gemini request failed (${res.status}).`;
+        break;
+      }
+
+      // Expand fallback queue lazily using live /v1beta/models once after the primary fails.
+      if (!queueExpanded && triedModels.size < 3 && remainingMs() > 3_500) {
+        queueExpanded = true;
+        const available = await listAvailableGeminiModels(apiKey);
+        for (const candidate of available) {
+          if (!triedModels.has(candidate) && !modelQueue.includes(candidate)) {
+            modelQueue.push(candidate);
+          }
+          if (modelQueue.length >= 4) break;
+        }
       }
     }
 
-    // If a model rejects the google_search tool (400) OR hits a free-tier
-    // grounding rate limit (429), retry once without grounding so the user
-    // still receives a complete walkthrough.
-    if (wantGrounding && (res.status === 400 || res.status === 429)) {
-      const shouldRetry =
-        res.status === 429 ||
-        /google_search|tool|grounding|mime/i.test(
-          await res.clone().text().catch(() => "")
-        );
-      if (shouldRetry) {
-        console.warn(
-          `[GameVault Gemini] google_search grounding returned ${res.status} for "${modelName}"; retrying without grounding.`
-        );
-        res = await callGeminiEndpoint({
-          endpoint,
-          apiKey,
-          prompt,
-          useSearchGrounding: false,
-        });
-      }
-    }
-
-    if (res.status === 400 || res.status === 401 || res.status === 403) {
-      throw new Error("Gemini API key was rejected. Update it in Settings.");
-    }
-    if (res.status === 429) {
-      throw new Error("Gemini rate limit reached. Try again later.");
-    }
-    if (res.status >= 500) {
-      throw new Error("Gemini service is temporarily unavailable.");
-    }
-    if (!res.ok) {
-      throw new Error(`Gemini request failed (${res.status}).`);
-    }
-
-    const json = (await res.json()) as GeminiGenerateResponse;
-    const text =
-      json.candidates?.[0]?.content?.parts
-        ?.map((part) => part.text ?? "")
-        .join("")
-        .trim() ?? "";
-
-    if (!text) {
-      throw new Error("Gemini returned an empty response.");
-    }
-
-    const { sources, snippets } = extractGroundingData(json);
-    return {
-      text,
-      modelName,
-      groundedSources: sources,
-      groundedSnippets: snippets,
-    };
+    throw new Error(lastError);
   },
 
   async testConnection(rawKey: string): Promise<ConnectionTestResult> {
@@ -252,14 +320,17 @@ export const geminiProvider: AiGuideProvider = {
     }
 
     try {
-      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
-        method: "GET",
-        headers: {
-          "x-goog-api-key": apiKey,
-        },
-        signal: AbortSignal.timeout(10000),
-        cache: "no-store",
-      });
+      const res = await fetch(
+        "https://generativelanguage.googleapis.com/v1beta/models",
+        {
+          method: "GET",
+          headers: {
+            "x-goog-api-key": apiKey,
+          },
+          signal: AbortSignal.timeout(10000),
+          cache: "no-store",
+        }
+      );
 
       if (res.ok) {
         return {
