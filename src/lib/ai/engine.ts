@@ -22,8 +22,6 @@ const PROVIDERS: Record<UserAiProviderSlug, AiGuideProvider> = {
 };
 
 const CACHE_TTL_DAYS = 14;
-export const NO_LIVE_PAGE_MESSAGE =
-  "No webpage content could be retrieved. Guide generated using available information only.";
 
 export function getAiProvider(slug: UserAiProviderSlug): AiGuideProvider {
   return PROVIDERS[slug];
@@ -90,14 +88,17 @@ export function buildGuidePrompt(input: GuideGenerationInput): string {
     ...researchBlock,
     "Please write a comprehensive, natural, easy-to-follow walkthrough — just like a helpful response from an experienced gamer in a conversational AI assistant. Do NOT return JSON; write clean Markdown with clear headings and concise bullet points/numbered steps.",
     "",
-    "Cover these details naturally wherever reliable information exists:",
-    "- Quick overview of what actually triggers the unlock (do not simply repeat the official description).",
-    "- Exact boss, mission, quest, activity, or location.",
-    "- Required prerequisites, quests, items, NPCs, or collectibles.",
-    "- Detailed step-by-step instructions explaining HOW to unlock it.",
-    "- Recommended strategy, build/combat tips, or timing advice.",
-    "- Missable conditions and common mistakes to avoid.",
-    "- Whether it can be completed after finishing the main story (post-game) or requires multiple playthroughs.",
+    "Structure your guide like a real, thorough gaming walkthrough using these Markdown headings (omit a section only if completely irrelevant):",
+    "## Overview",
+    "Briefly explain what actually triggers the unlock and when the trophy becomes available (do not simply repeat the official description).",
+    "## Prerequisites & Exact Objectives",
+    "List required quests, story progress, items, NPCs, bosses, or locations.",
+    "## Step-by-Step Walkthrough",
+    "Provide clear, numbered, actionable instructions explaining HOW to unlock it.",
+    "## Locations, Bosses, NPCs & Items",
+    "Summarize the key people, places, enemies, or collectibles involved.",
+    "## Strategy, Tips & Missable Conditions",
+    "Share practical combat/approach tips, common mistakes to avoid, whether it is missable, and whether it can be earned post-game or requires another playthrough.",
     "",
     "Accuracy rules:",
     "- Focus strictly on this exact game and achievement title. Never mix it up with another trophy or mission.",
@@ -161,21 +162,13 @@ function mergeSources(
     combined.push(s);
   }
 
-  const hasRead = combined.some(
-    (s) => s.retrievalStatus === "extracted" || s.retrievalStatus === "verified"
-  );
-  if (!hasRead) {
-    for (const s of fallbackSearchSources) {
-      if (seen.has(s.url)) continue;
-      seen.add(s.url);
-      combined.push({
-        ...s,
-        retrievalStatus: "discovered",
-        sourceKind: "search",
-      });
-    }
-  }
-  return combined.slice(0, 8);
+  // Keep only genuinely grounded/verified/extracted sources in normal user-facing guides.
+  void fallbackSearchSources;
+  return combined
+    .filter(
+      (s) => s.retrievalStatus === "extracted" || s.retrievalStatus === "verified"
+    )
+    .slice(0, 6);
 }
 
 export async function generateAchievementGuide(params: {
@@ -233,16 +226,25 @@ export async function generateAchievementGuide(params: {
   const provider = PROVIDERS[params.userProvider.provider];
 
   try {
-    // Run live server-side page retrieval (especially critical for Groq).
-    // For Gemini, native Google Search grounding ALSO runs directly inside generate().
-    const research = await runLiveWalkthroughResearch({
-      gameId: params.gameId ?? "unknown-game",
-      achievementId: params.achievementId ?? "unknown-achievement",
-      gameTitle: params.gameTitle,
-      achievementTitle: params.achievementTitle,
-      platformSlug: params.platformSlug,
-      force: params.forceRefresh,
-    });
+    // Attempt non-blocking research retrieval when available, but NEVER block
+    // or weaken guide generation if third-party sites are inaccessible.
+    let research = {
+      extractedDocuments: [] as Awaited<ReturnType<typeof runLiveWalkthroughResearch>>["extractedDocuments"],
+      sourceStatuses: [] as Awaited<ReturnType<typeof runLiveWalkthroughResearch>>["sourceStatuses"],
+      extractedCount: 0,
+    };
+    try {
+      research = await runLiveWalkthroughResearch({
+        gameId: params.gameId ?? "unknown-game",
+        achievementId: params.achievementId ?? "unknown-achievement",
+        gameTitle: params.gameTitle,
+        achievementTitle: params.achievementTitle,
+        platformSlug: params.platformSlug,
+        force: params.forceRefresh,
+      });
+    } catch {
+      // Proceed immediately using the selected AI provider's knowledge & grounding.
+    }
 
     const sourceNotes = research.extractedDocuments.map(
       (doc, idx) =>
@@ -294,18 +296,11 @@ export async function generateAchievementGuide(params: {
       fallbackSearchSources
     );
 
-    const hasReadableEvidence =
-      groundedSources.length > 0 ||
-      groundedSnippets.length > 0 ||
-      finalSources.some(
-        (s) => s.retrievalStatus === "extracted" || s.retrievalStatus === "verified"
-      );
-
     const { stage, isMissable, containsSpoilers } = inferStageFromText(cleanedText);
 
     // Keep DB field valid without showing confidence in UI.
     const internalConfidence = computeVerifiedConfidence(
-      hasReadableEvidence ? "medium" : "low",
+      "medium",
       groundedSources.length > 0
         ? [
             ...groundedSources,
@@ -334,7 +329,7 @@ export async function generateAchievementGuide(params: {
       sources: finalSources,
       retrievedAt: now.toISOString(),
       expiresAt: buildExpiresAt(now),
-      researchNote: hasReadableEvidence ? null : NO_LIVE_PAGE_MESSAGE,
+      researchNote: null,
       groundedUsed:
         groundedSources.length > 0 || groundedSnippets.length > 0,
     };
@@ -363,7 +358,7 @@ export async function generateAchievementGuide(params: {
       retrievedAt: now.toISOString(),
       expiresAt: buildExpiresAt(now),
       errorMessage: msg,
-      researchNote: NO_LIVE_PAGE_MESSAGE,
+      researchNote: null,
     };
   }
 }

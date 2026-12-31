@@ -27,7 +27,6 @@ import type { Achievement, UserAchievement } from "@/types/gamevault";
 import type {
   GuideConfidence,
   GuideSource,
-  GuideSourceStatus,
   GuideStage,
   HuntingStage,
 } from "@/lib/ai/types";
@@ -1016,96 +1015,26 @@ export function TrophyHuntingSection({
                                   </GuideSection>
                                 )}
 
-                                {/* Sources & References with transparent retrieval status */}
-                                {guide.sources.length > 0 && (
-                                  <div className="space-y-2 pt-2 border-t border-[var(--border)]">
-                                    {sections.groundedSources.length === 0 && (
-                                      <p className="rounded-md border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-900">
-                                        No webpage content could be retrieved. Guide generated using available information only.
-                                      </p>
-                                    )}
-                                    {sections.groundedSources.length > 0 && (
-                                      <div className="space-y-1">
-                                        <span className="block text-[10px] font-semibold uppercase tracking-wide text-emerald-800">
-                                          Sources read ({sections.groundedSources.length})
-                                        </span>
-                                        <div className="flex flex-col gap-1">
-                                          {sections.groundedSources.map((src) => {
-                                            const st: GuideSourceStatus =
-                                              src.retrievalStatus ?? "verified";
-                                            return (
-                                              <div
-                                                key={src.url}
-                                                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/20 bg-emerald-500/5 px-2 py-1 text-[11px]"
-                                              >
-                                                <a
-                                                  href={src.url}
-                                                  target="_blank"
-                                                  rel="noopener noreferrer"
-                                                  className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline truncate max-w-full"
-                                                >
-                                                  {src.domain}
-                                                  <ExternalLink className="h-3 w-3 shrink-0" />
-                                                </a>
-                                                <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-emerald-800">
-                                                  {st}
-                                                </span>
-                                              </div>
-                                            );
-                                          })}
-                                        </div>
-                                      </div>
-                                    )}
-                                    {sections.searchSources.length > 0 && (
-                                      <div className="space-y-1">
-                                        <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                          Other discovered / inaccessible links
-                                        </span>
-                                        <div className="flex flex-col gap-1">
-                                          {sections.searchSources.map((src) => {
-                                            const st: GuideSourceStatus =
-                                              src.retrievalStatus ?? "discovered";
-                                            const badgeClass =
-                                              st === "inaccessible"
-                                                ? "bg-amber-500/15 text-amber-800"
-                                                : st === "retrieved"
-                                                ? "bg-blue-500/15 text-blue-800"
-                                                : "bg-[var(--surface-subtle)] text-[var(--text-muted)]";
-                                            return (
-                                              <div
-                                                key={src.url}
-                                                className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
-                                              >
-                                                <a
-                                                  href={src.url}
-                                                  target="_blank"
-                                                  rel="noopener noreferrer"
-                                                  className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline"
-                                                >
-                                                  {src.domain}
-                                                  <ExternalLink className="h-3 w-3 shrink-0" />
-                                                </a>
-                                                <span className="inline-flex items-center gap-1.5">
-                                                  {src.statusReason && (
-                                                    <span className="text-[10px] text-[var(--text-muted)]">
-                                                      {src.statusReason}
-                                                    </span>
-                                                  )}
-                                                  <span
-                                                    className={cn(
-                                                      "rounded-full px-1.5 py-0.5 text-[9px] font-semibold uppercase",
-                                                      badgeClass
-                                                    )}
-                                                  >
-                                                    {st}
-                                                  </span>
-                                                </span>
-                                              </div>
-                                            );
-                                          })}
-                                        </div>
-                                      </div>
-                                    )}
+                                {/* Sources (shown only when real grounded/extracted sources exist) */}
+                                {sections.groundedSources.length > 0 && (
+                                  <div className="space-y-1.5 pt-2 border-t border-[var(--border)]">
+                                    <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                      Sources
+                                    </span>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      {sections.groundedSources.map((src) => (
+                                        <a
+                                          key={src.url}
+                                          href={src.url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:underline"
+                                        >
+                                          {src.domain}
+                                          <ExternalLink className="h-3 w-3 shrink-0" />
+                                        </a>
+                                      ))}
+                                    </div>
                                   </div>
                                 )}
 
