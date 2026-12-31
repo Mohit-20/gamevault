@@ -102,6 +102,50 @@ async function callGeminiEndpoint(params: {
   });
 }
 
+
+interface GeminiModelsListResponse {
+  models?: Array<{
+    name?: string;
+    supportedGenerationMethods?: string[];
+  }>;
+}
+
+async function resolveAvailableGeminiModel(
+  apiKey: string,
+  failedModel: string
+): Promise<string | null> {
+  try {
+    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+      method: "GET",
+      headers: { "x-goog-api-key": apiKey },
+      signal: AbortSignal.timeout(8000),
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as GeminiModelsListResponse;
+    const candidates = (json.models ?? [])
+      .filter(
+        (m) =>
+          m.name?.startsWith("models/gemini-") &&
+          (m.supportedGenerationMethods ?? []).includes("generateContent")
+      )
+      .map((m) => m.name!.replace(/^models\//, ""))
+      .filter((name) => name !== failedModel);
+
+    if (candidates.length === 0) return null;
+
+    // Prefer fast Flash text models first, then any standard Gemini text model.
+    const preferred =
+      candidates.find((n) => /flash/i.test(n) && !/image|tts|audio|live|thinking|preview/i.test(n)) ??
+      candidates.find((n) => /flash/i.test(n) && !/image|tts|audio|live/i.test(n)) ??
+      candidates.find((n) => /pro/i.test(n) && !/image|tts|audio|live/i.test(n)) ??
+      candidates[0];
+    return preferred ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export const geminiProvider: AiGuideProvider = {
   name: "gemini",
   defaultModel: DEFAULT_GEMINI_MODEL,
@@ -110,8 +154,8 @@ export const geminiProvider: AiGuideProvider = {
     if (!apiKey) {
       throw new Error("Gemini API key is missing.");
     }
-    const modelName = credentials.modelName?.trim() || DEFAULT_GEMINI_MODEL;
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+    let modelName = credentials.modelName?.trim() || DEFAULT_GEMINI_MODEL;
+    let endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
 
     const wantGrounding = options?.useSearchGrounding !== false;
     let res = await callGeminiEndpoint({
@@ -120,6 +164,25 @@ export const geminiProvider: AiGuideProvider = {
       prompt,
       useSearchGrounding: wantGrounding,
     });
+
+    // If the default/configured model returns 404 (deprecated or unavailable for this key),
+    // query /v1beta/models and automatically retry with a live supported Gemini model.
+    if (res.status === 404) {
+      const fallbackModel = await resolveAvailableGeminiModel(apiKey, modelName);
+      if (fallbackModel) {
+        console.warn(
+          `[GameVault Gemini] Model "${modelName}" returned 404; retrying with "${fallbackModel}".`
+        );
+        modelName = fallbackModel;
+        endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+        res = await callGeminiEndpoint({
+          endpoint,
+          apiKey,
+          prompt,
+          useSearchGrounding: wantGrounding,
+        });
+      }
+    }
 
     // If a custom/older model rejects the google_search tool, retry once without it.
     if (wantGrounding && res.status === 400) {
