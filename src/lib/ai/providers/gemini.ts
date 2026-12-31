@@ -184,13 +184,18 @@ export const geminiProvider: AiGuideProvider = {
       }
     }
 
-    // If a custom/older model rejects the google_search tool, retry once without it.
-    if (wantGrounding && res.status === 400) {
-      const errText = await res.clone().text().catch(() => "");
-      const isToolError = /google_search|tool|grounding|mime/i.test(errText);
-      if (isToolError) {
+    // If a model rejects the google_search tool (400) OR hits a free-tier
+    // grounding rate limit (429), retry once without grounding so the user
+    // still receives a complete walkthrough.
+    if (wantGrounding && (res.status === 400 || res.status === 429)) {
+      const shouldRetry =
+        res.status === 429 ||
+        /google_search|tool|grounding|mime/i.test(
+          await res.clone().text().catch(() => "")
+        );
+      if (shouldRetry) {
         console.warn(
-          `[GameVault Gemini] google_search grounding rejected for model "${modelName}"; retrying without grounding.`
+          `[GameVault Gemini] google_search grounding returned ${res.status} for "${modelName}"; retrying without grounding.`
         );
         res = await callGeminiEndpoint({
           endpoint,
