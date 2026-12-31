@@ -2,16 +2,16 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Award, CheckCircle2, Circle, Lock, Trophy } from "lucide-react";
+import { CheckCircle2, Circle, Lock } from "lucide-react";
 import { useGameVault } from "@/components/providers/gamevault-provider";
 import {
   Card,
   CoverArt,
-  PageHeader,
   Skeleton,
   SourceBadge,
   TrophyTierBadge,
 } from "@/components/ui/primitives";
+import { Reveal, RingProgress } from "@/components/ui/spatial";
 import { cn, formatRelativeDate } from "@/lib/utils";
 
 export default function AchievementsPage() {
@@ -70,11 +70,31 @@ export default function AchievementsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        eyebrow="Trophies & Gamerscore"
-        title="Achievements & Trophies"
-        description="Unified timeline without conflating incompatible scoring systems — PlayStation Trophy tiers and Xbox Gamerscore stay strictly separated."
-      />
+      <Reveal>
+        <div className="relative overflow-hidden rounded-3xl border border-[var(--border-strong)] bg-[#080a0f] px-6 py-8 sm:px-9 sm:py-10 text-white shadow-2xl">
+          <img
+            src="/images/trophy-monolith.png"
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 h-full w-full sm:w-3/5 object-cover object-center opacity-70"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#080a0f] via-[#080a0f]/90 to-[#080a0f]/25"
+          />
+          <div className="relative z-10 max-w-xl space-y-2">
+            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-[#f5b942]">
+              Trophies &amp; Gamerscore
+            </p>
+            <h1 className="text-2xl sm:text-4xl font-extrabold tracking-[-0.04em]">
+              Achievements &amp; Trophies
+            </h1>
+            <p className="text-xs sm:text-sm text-white/75 leading-relaxed">
+              Unified timeline without conflating incompatible scoring systems — PlayStation Trophy tiers and Xbox Gamerscore stay strictly separated.
+            </p>
+          </div>
+        </div>
+      </Reveal>
 
       {/* Separated Platform Scorecards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -91,9 +111,12 @@ export default function AchievementsPage() {
                 </span>
               </h2>
             </div>
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0052CC]/10 text-[#0052CC] dark:text-[#7EB2FF]">
-              <Trophy className="h-5 w-5" />
-            </div>
+            <RingProgress
+              value={psTrophies.available > 0 ? Math.round((psTrophies.total / psTrophies.available) * 100) : 0}
+              size={52}
+              stroke={4.5}
+              color="#4d8ef0"
+            />
           </div>
           <div className="grid grid-cols-4 gap-2.5 text-center">
             {[
@@ -153,9 +176,12 @@ export default function AchievementsPage() {
                 </span>
               </h2>
             </div>
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#107C41]/10 text-[#107C41] dark:text-[#6EE7A0]">
-              <Award className="h-5 w-5" />
-            </div>
+            <RingProgress
+              value={xboxStats.total > 0 ? Math.round((xboxStats.unlocked / xboxStats.total) * 100) : 0}
+              size={52}
+              stroke={4.5}
+              color="#2dd47a"
+            />
           </div>
           <div className="grid grid-cols-2 gap-3 text-center">
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/60 py-2.5">
@@ -252,7 +278,7 @@ export default function AchievementsPage() {
             <Link
               key={ach.id}
               href={`/library/${ach.gameId}`}
-              className="gv-card gv-card-hover p-4 flex items-start gap-3.5"
+              className="gv-card gv-card-hover gv-surface-sheen p-4 flex items-start gap-3.5"
             >
               <div className="w-11 shrink-0">
                 <CoverArt src={game?.coverUrl ?? null} title={game?.title ?? "Game"} />

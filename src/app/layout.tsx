@@ -20,7 +20,7 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: "GameVault — Track. Play. Complete. Compete.",
   description:
-    "Unified gaming intelligence platform for PlayStation 5, Xbox Series X, achievements, trophies, sessions, and honest analytics.",
+    "Next-generation unified gaming intelligence platform for PlayStation 5, Xbox Series X, achievements, trophies, sessions, and analytics.",
 };
 
 export default function RootLayout({
@@ -29,8 +29,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" suppressHydrationWarning className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}>
-      <body className="min-h-screen font-sans antialiased selection:bg-[#1d3557]/15 dark:selection:bg-[#7da6e8]/25">
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}
+    >
+      <body className="min-h-screen font-sans antialiased selection:bg-[#38bdf8]/25 selection:text-[var(--text)]">
         <ThemeProvider>
           <GameVaultProvider>
             <AppShell>{children}</AppShell>

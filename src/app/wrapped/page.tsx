@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ChevronLeft, ChevronRight, Download, Sparkles } from "lucide-react";
 import { useGameVault } from "@/components/providers/gamevault-provider";
 import { Button, Card, CoverArt, PageHeader, Skeleton } from "@/components/ui/primitives";
+import { TiltCard } from "@/components/ui/spatial";
 import { formatMinutes } from "@/lib/utils";
 
 function computeLongestStreakDays(dates: string[]): number {
@@ -253,7 +254,7 @@ export default function WrappedPage() {
           ))}
         </div>
 
-        <div className="relative h-[460px]">
+        <TiltCard maxTilt={5.5} className="rounded-3xl"><div className="relative h-[460px]">
           <AnimatePresence mode="wait">
             <motion.div
               key={step}
@@ -295,7 +296,7 @@ export default function WrappedPage() {
               </div>
             </motion.div>
           </AnimatePresence>
-        </div>
+        </div></TiltCard>
 
         <div className="flex items-center justify-between">
           <Button

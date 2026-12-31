@@ -37,6 +37,7 @@ import {
   StatusBadge,
   TrophyTierBadge,
 } from "@/components/ui/primitives";
+import { Reveal, RingProgress, TiltCard } from "@/components/ui/spatial";
 import {
   cn,
   formatHours,
@@ -127,7 +128,7 @@ export default function DashboardPage() {
 
   return (
     <div className="gv-dashboard">
-      <section className="gv-dashboard-hero" aria-labelledby="dashboard-heading">
+      <Reveal><section className="gv-dashboard-hero" aria-labelledby="dashboard-heading">
         <div
           className="gv-dashboard-hero-art"
           aria-hidden="true"
@@ -156,35 +157,50 @@ export default function DashboardPage() {
               <Link href="/sessions"><Button variant="primary"><Timer className="h-4 w-4" /> {activeSession ? "View session" : "Start session"}</Button></Link>
             </div>
           </div>
-          {featured && (
-            <Link href={`/library/${featured.game.id}`} className="gv-dashboard-featured-visual"
-              style={{ backgroundImage: (featured.game.heroUrl || featured.game.coverUrl) ? `url(${featured.game.heroUrl || featured.game.coverUrl})` : undefined }}
-              aria-label={`Open ${featured.game.title}`}>
-              <span className="gv-dashboard-featured-platforms">
-                {featured.records.slice(0, 2).map((record) => (
-                  <PlatformBadge key={record.id} slug={record.platformSlug} compact overlay />
-                ))}
-              </span>
-              <span className="gv-dashboard-featured-title">{featured.game.title}</span>
-              <span className="gv-dashboard-featured-play"><Play className="h-4 w-4 fill-current" /></span>
-            </Link>
+          {featured ? (
+            <TiltCard maxTilt={5} className="rounded-[20px]">
+              <Link href={`/library/${featured.game.id}`} className="gv-dashboard-featured-visual"
+                style={{ backgroundImage: (featured.game.heroUrl || featured.game.coverUrl) ? `url(${featured.game.heroUrl || featured.game.coverUrl})` : "url(/images/vault-monolith.png)" }}
+                aria-label={`Open ${featured.game.title}`}>
+                <span className="gv-dashboard-featured-platforms">
+                  {featured.records.slice(0, 2).map((record) => (
+                    <PlatformBadge key={record.id} slug={record.platformSlug} compact overlay />
+                  ))}
+                </span>
+                <span className="gv-dashboard-featured-title">{featured.game.title}</span>
+                <span className="gv-dashboard-featured-play"><Play className="h-4 w-4 fill-current" /></span>
+              </Link>
+            </TiltCard>
+          ) : (
+            <TiltCard maxTilt={4} className="rounded-[20px]">
+              <div
+                className="gv-dashboard-featured-visual"
+                style={{ backgroundImage: "url(/images/vault-monolith.png)" }}
+                aria-hidden="true"
+              >
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-[#7dd3fc]">
+                  Obsidian Studio
+                </span>
+                <span className="gv-dashboard-featured-title">Your next world awaits</span>
+              </div>
+            </TiltCard>
           )}
         </div>
-      </section>
+      </section></Reveal>
 
-      <section className="gv-dashboard-kpis grid grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4">
+      <Reveal delay={0.05}><section className="gv-dashboard-kpis grid grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4">
         {kpis.map((kpi) => {
           const Icon = kpi.icon;
           return (
-            <Card key={kpi.label} className={`gv-kpi gv-kpi-${kpi.tone} p-4 sm:p-5`}>
-              <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold text-[var(--text-secondary)]">{kpi.label}</span><span className="gv-kpi-icon"><Icon className="h-[18px] w-[18px]" /></span></div>
+            <Card key={kpi.label} className={`gv-kpi gv-kpi-${kpi.tone} gv-surface-sheen p-4 sm:p-5`}>
+              <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold text-[var(--text-secondary)]">{kpi.label}</span>{kpi.label === "Games completed" ? <RingProgress value={completionRate} size={36} stroke={3.5} color="var(--success)" label={`${completionRate}%`} /> : <span className="gv-kpi-icon"><Icon className="h-[18px] w-[18px]" /></span>}</div>
               <div className="mt-4"><p className="text-[27px] sm:text-[30px] font-extrabold tracking-[-.06em] leading-none tabular-nums">{kpi.value}</p><p className="mt-2 text-[11px] font-medium text-[var(--text-muted)] truncate">{kpi.detail}</p></div>
             </Card>
           );
         })}
-      </section>
+      </section></Reveal>
 
-      <section className="gv-dashboard-feature-rows space-y-5">
+      <Reveal delay={0.1}><section className="gv-dashboard-feature-rows space-y-5">
         {/* Row 1: Continue Playing + Now Playing (shared top & bottom datum) */}
         <div className="gv-dashboard-feature-row grid grid-cols-1 xl:grid-cols-[minmax(0,1.8fr)_minmax(300px,0.9fr)] gap-5 items-stretch">
           <div className="flex flex-col min-w-0 gap-4">
@@ -197,7 +213,8 @@ export default function DashboardPage() {
             </div>
             <div className="gv-mobile-game-rail grid flex-1 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 items-stretch" aria-label="Recently played games">
               {summary.recentlyPlayed.slice(0, 3).map((entry) => (
-                <Link key={entry.game.id} href={`/library/${entry.game.id}`} className="gv-feature-game group flex h-full flex-col">
+                <TiltCard key={entry.game.id} maxTilt={4.5} className="rounded-[18px] h-full">
+                <Link href={`/library/${entry.game.id}`} className="gv-feature-game group flex h-full flex-col">
                   <div className="gv-feature-game-art">
                     <CoverArt src={entry.game.heroUrl || entry.game.coverUrl} title={entry.game.title} className="rounded-none border-0" />
                     <div className="gv-feature-game-shade" />
@@ -213,6 +230,7 @@ export default function DashboardPage() {
                     <span className="shrink-0">{formatRelativeDate(entry.lastPlayedAt)}</span>
                   </div>
                 </Link>
+                </TiltCard>
               ))}
               {summary.recentlyPlayed.length === 0 && (
                 <Card className="col-span-full flex h-full flex-col items-center justify-center py-12 text-center">
@@ -328,8 +346,8 @@ export default function DashboardPage() {
                 <Link href="/settings" className="gv-text-link">Manage</Link>
               </div>
               {[
-                { label: "PlayStation Network", account: psConn, color: "#1769d2", detail: psConn?.status === "connected" ? `${psConn.externalUsername} · ${psConn.providerLabel}` : "Connect your PlayStation account" },
-                { label: "Xbox Live", account: xboxConn, color: "#16864a", detail: xboxConn?.status === "connected" ? `${xboxConn.externalUsername} · ${xboxConn.providerLabel}` : "Connect your Xbox account" },
+                { label: "PlayStation Network", account: psConn, color: "#4d8ef0", detail: psConn?.status === "connected" ? `${psConn.externalUsername} · ${psConn.providerLabel}` : "Connect your PlayStation account" },
+                { label: "Xbox Live", account: xboxConn, color: "#2dd47a", detail: xboxConn?.status === "connected" ? `${xboxConn.externalUsername} · ${xboxConn.providerLabel}` : "Connect your Xbox account" },
               ].map((platform) => (
                 <div key={platform.label} className="gv-platform-row">
                   <span className="gv-platform-dot" style={{ background: platform.color }} />
@@ -357,12 +375,12 @@ export default function DashboardPage() {
             </div>
           </Card>
         </div>
-      </section>
+      </section></Reveal>
 
       <section className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-stretch">
         <Card className="xl:col-span-2 gv-chart-card flex h-full flex-col">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5"><div><span className="gv-section-kicker">PLAYTIME OVERVIEW</span><h2>Gaming activity</h2><p className="text-xs text-[var(--text-secondary)] mt-1">Hours logged across your connected platforms</p></div><div className="gv-segmented">{(["weekly", "monthly"] as const).map((window) => <button key={window} onClick={() => setActivityWindow(window)} className={activityWindow === window ? "active" : ""}>{window}</button>)}</div></div>
-          <div className="h-[260px] w-full flex-1"><ResponsiveContainer width="100%" height="100%"><BarChart data={chartData} barGap={4}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" /><XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 11 }} /><YAxis axisLine={false} tickLine={false} tickFormatter={(value) => `${value}h`} tick={{ fill: "var(--text-muted)", fontSize: 11 }} width={34} /><Tooltip cursor={{ fill: "var(--surface-subtle)", opacity: .7 }} contentStyle={{ backgroundColor: "var(--surface)", borderColor: "var(--border)", borderRadius: 13, fontSize: 12, color: "var(--text)" }} /><Bar dataKey="psHours" name="PlayStation" stackId="a" fill="#7652df" radius={[0, 0, 4, 4]} /><Bar dataKey="xboxHours" name="Xbox" stackId="a" fill="#36a66a" radius={[5, 5, 0, 0]} /></BarChart></ResponsiveContainer></div>
+          <div className="h-[260px] w-full flex-1"><ResponsiveContainer width="100%" height="100%"><BarChart data={chartData} barGap={4}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" /><XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 11 }} /><YAxis axisLine={false} tickLine={false} tickFormatter={(value) => `${value}h`} tick={{ fill: "var(--text-muted)", fontSize: 11 }} width={34} /><Tooltip cursor={{ fill: "var(--surface-subtle)", opacity: .7 }} contentStyle={{ backgroundColor: "var(--surface)", borderColor: "var(--border)", borderRadius: 13, fontSize: 12, color: "var(--text)" }} /><Bar dataKey="psHours" name="PlayStation" stackId="a" fill="#0070d1" radius={[0, 0, 4, 4]} /><Bar dataKey="xboxHours" name="Xbox" stackId="a" fill="#2dd47a" radius={[5, 5, 0, 0]} /></BarChart></ResponsiveContainer></div>
           <div className="gv-source-note mt-auto"><span>{formatHours(sourceTotal)} accounted for across all playtime sources</span><Link href="/analytics">Explore analytics <ArrowUpRight className="h-3.5 w-3.5" /></Link></div>
         </Card>
         <Card className="gv-most-played-card flex h-full flex-col">
@@ -373,7 +391,7 @@ export default function DashboardPage() {
 
       <section className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-stretch">
         <Card className="gv-achievements-card flex h-full flex-col"><div className="flex items-center justify-between mb-4"><div><span className="gv-section-kicker">RECENT WINS</span><h2>Achievements & trophies</h2></div><Link href="/achievements" className="gv-text-link">View all <ArrowUpRight className="h-3.5 w-3.5" /></Link></div><div className="space-y-2.5">{summary.recentAchievements.slice(0, 4).map((achievement) => <Link key={achievement.id} href={`/library/${achievement.gameId}`} className="gv-achievement-row"><span className="gv-achievement-icon">{achievement.platformSlug === "psn" ? <Trophy className="h-4 w-4" /> : <Award className="h-4 w-4" />}</span><span className="min-w-0 flex-1"><strong>{achievement.title}</strong><small>{achievement.gameTitle} · {formatRelativeDate(achievement.unlockedAt)}</small></span><span className="shrink-0">{achievement.platformSlug === "psn" && achievement.trophyTier ? <TrophyTierBadge tier={achievement.trophyTier} /> : <b className="gv-gamerscore">{achievement.gamerscore}G</b>}</span></Link>)}{summary.recentAchievements.length === 0 && <p className="py-8 text-center text-sm text-[var(--text-muted)]">Your next achievement is waiting.</p>}</div></Card>
-        <Card className="gv-data-card flex h-full flex-col"><div className="flex items-center justify-between mb-4"><div><span className="gv-section-kicker">DATA INTEGRITY</span><h2>Where your playtime comes from</h2></div><Link href="/analytics" className="gv-text-link">Details <ArrowUpRight className="h-3.5 w-3.5" /></Link></div><div className="gv-source-list">{([{ label: "Platform sync", value: summary.sourceTotals.platform_sync, color: "#7652df" }, { label: "Session tracker", value: summary.sourceTotals.session_tracker, color: "#36a66a" }, { label: "Manual entries", value: summary.sourceTotals.manual, color: "#e3a53d" }, { label: "Imported", value: summary.sourceTotals.imported, color: "#7c8da8" }] as const).map((source) => <div key={source.label} className="gv-source-row"><span className="gv-source-dot" style={{ background: source.color }} /><span>{source.label}</span><strong>{formatHours(source.value)}</strong></div>)}</div><div className="gv-source-total"><span>Total attributed playtime</span><strong>{formatHours(sourceTotal)}</strong></div><Link href="/wrapped" className="gv-wrapped-link mt-auto"><Sparkles className="h-4 w-4" /><span><strong>Your gaming story, in one place</strong><small>Explore your yearly Gaming Wrapped</small></span><ArrowUpRight className="h-4 w-4 ml-auto" /></Link></Card>
+        <Card className="gv-data-card flex h-full flex-col"><div className="flex items-center justify-between mb-4"><div><span className="gv-section-kicker">DATA INTEGRITY</span><h2>Where your playtime comes from</h2></div><Link href="/analytics" className="gv-text-link">Details <ArrowUpRight className="h-3.5 w-3.5" /></Link></div><div className="gv-source-list">{([{ label: "Platform sync", value: summary.sourceTotals.platform_sync, color: "#0070d1" }, { label: "Session tracker", value: summary.sourceTotals.session_tracker, color: "#2dd47a" }, { label: "Manual entries", value: summary.sourceTotals.manual, color: "#e3a53d" }, { label: "Imported", value: summary.sourceTotals.imported, color: "#7c8da8" }] as const).map((source) => <div key={source.label} className="gv-source-row"><span className="gv-source-dot" style={{ background: source.color }} /><span>{source.label}</span><strong>{formatHours(source.value)}</strong></div>)}</div><div className="gv-source-total"><span>Total attributed playtime</span><strong>{formatHours(sourceTotal)}</strong></div><Link href="/wrapped" className="gv-wrapped-link mt-auto"><Sparkles className="h-4 w-4" /><span><strong>Your gaming story, in one place</strong><small>Explore your yearly Gaming Wrapped</small></span><ArrowUpRight className="h-4 w-4 ml-auto" /></Link></Card>
       </section>
     </div>
   );

@@ -27,6 +27,7 @@ import {
   StatusBadge,
   Textarea,
 } from "@/components/ui/primitives";
+import { TiltCard } from "@/components/ui/spatial";
 import { formatHours, formatRelativeDate } from "@/lib/utils";
 import type { Game, GameStatus, PlatformSlug } from "@/types/gamevault";
 
@@ -315,10 +316,10 @@ function LibraryPageInner() {
           {filtered.map((entry) => {
             const rating = entry.review?.rating ?? entry.records[0]?.personalRating;
             return (
+              <TiltCard key={entry.game.id} maxTilt={5} className="rounded-[1.125rem] h-full">
               <Link
-                key={entry.game.id}
                 href={`/library/${entry.game.id}`}
-                className="group gv-card gv-card-hover overflow-hidden flex flex-col"
+                className="group gv-card gv-card-hover gv-surface-sheen overflow-hidden flex flex-col h-full"
               >
                 <div className="relative">
                   <CoverArt
@@ -355,6 +356,7 @@ function LibraryPageInner() {
                   </div>
                 </div>
               </Link>
+              </TiltCard>
             );
           })}
         </div>

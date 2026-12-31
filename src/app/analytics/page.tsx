@@ -163,7 +163,7 @@ export default function AnalyticsPage() {
   const hasHistoricalGap =
     cumulativeMinutes > 0 && totalLoggedDailyMinutes < cumulativeMinutes * 0.9;
 
-  const palette = ["#1d3557", "#0052cc", "#107c41", "#b78b2e", "#8a3333", "#5c5952"];
+  const palette = ["#38bdf8", "#0070d1", "#2dd47a", "#f5b942", "#94a3b8", "#475569"];
 
   return (
     <div className="gv-analytics-page space-y-6">
@@ -248,8 +248,8 @@ export default function AnalyticsPage() {
             <AreaChart data={trendData}>
               <defs>
                 <linearGradient id="gvArea" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#1d3557" stopOpacity={0.28} />
-                  <stop offset="95%" stopColor="#1d3557" stopOpacity={0.0} />
+                  <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.28} />
+                  <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.0} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
@@ -278,7 +278,7 @@ export default function AnalyticsPage() {
                 type="monotone"
                 dataKey="hours"
                 name="Hours"
-                stroke="#1d3557"
+                stroke="#38bdf8"
                 strokeWidth={2.5}
                 fill="url(#gvArea)"
               />
@@ -301,7 +301,7 @@ export default function AnalyticsPage() {
                 <XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fill: "var(--text-muted)", fontSize: 12 }} />
                 <YAxis axisLine={false} tickLine={false} tickFormatter={(v) => `${v}h`} tick={{ fill: "var(--text-muted)", fontSize: 11 }} width={34} />
                 <Tooltip contentStyle={{ backgroundColor: "var(--surface)", borderColor: "var(--border)", borderRadius: 12, fontSize: 12 }} />
-                <Bar dataKey="hours" name="Hours" fill="#0052CC" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="hours" name="Hours" fill="#0070d1" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
