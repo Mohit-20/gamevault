@@ -898,3 +898,37 @@ The UI displayed `"Search references (no live page read)"` because `src/lib/ai/r
 ### Verification Limitations
 - `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` could **not** be executed because `node_modules` is not installed in this sandbox.
 - Live outbound HTTP retrieval tests against third-party gaming sites must be run from the deployed/local environment.
+
+
+---
+
+## Session 14 — Simultaneous Multi-Provider Storage (Gemini + Groq) & Native Grounding
+
+**Date:** 2026-12-31
+**Status:** `FIXED — TESTING PENDING`
+
+### Root Causes
+1. **Groq overwrote Gemini:** `supabase/migrations/0008_user_ai_providers.sql` defined `unique (user_id)` (one row per user). `POST /api/integrations/ai` upserted with `onConflict: "user_id"`, so adding Groq deleted/replaced the user's Gemini key, and `DELETE` removed the user's only row.
+2. **Gemini grounding not fully utilized:** `src/lib/ai/engine.ts` skipped Gemini's native Google Search grounding whenever any live page fetch succeeded, and `src/lib/ai/providers/gemini.ts` extracted `groundingChunks` without extracting `groundingSupports` (cited supporting text snippets).
+3. **Connected Accounts untouched:** All PlayStation and Xbox connection logic and UI remain completely separate and unmodified.
+
+### Changes Made
+- `supabase/migrations/0009_multi_ai_providers.sql` (new — does not overwrite `0008`):
+  - Replaces `unique (user_id)` with `unique (user_id, provider)` so Gemini and Groq coexist independently per user.
+  - Adds `is_default boolean not null default false`, backfills existing single-row users, and adds partial unique index `user_ai_providers_one_default_idx` (`unique (user_id) where (is_default = true)`).
+  - Updates `public.user_ai_providers_safe` view (`security_invoker = true`, omitting `encrypted_api_key`) to include `is_default`.
+- `src/lib/ai/types.ts`: Added `isDefault`, `UserAiProvidersState`, `groundedSnippets`, and `groundedUsed`.
+- `src/app/api/integrations/ai/route.ts`:
+  - `GET` returns `{ providers: { gemini, groq, defaultProvider }, encryptionReady, migrationPending, mode }`.
+  - `POST action="test"` tests the entered key or that specific provider's saved encrypted key.
+  - `POST action="save"` upserts with `onConflict: "user_id,provider"` (never overwrites the other provider).
+  - `POST action="set_default"` switches `is_default` atomically without re-entering keys.
+  - `DELETE ?provider=gemini|groq` deletes only the target provider and promotes the remaining provider if needed.
+- `src/app/api/guides/[achievementId]/route.ts`: Loads all active `user_ai_providers` rows for the user and selects `is_default = true` (or optional `provider` override, or first connected row).
+- `src/lib/ai/providers/gemini.ts`: Extracts both `groundingMetadata.groundingChunks` (URLs & titles) AND `groundingMetadata.groundingSupports` (cited text snippets).
+- `src/lib/ai/engine.ts`: Always enables native Google Search grounding for Gemini (combining it with live page extraction when accessible) and uses `runLiveWalkthroughResearch()` for Groq; merges grounded snippets into `verifiedFacts` and sets `groundedUsed`.
+- `src/components/settings/ai-provider-card.tsx`: Rebuilt with two independent cards (**Google Gemini** and **Groq**) plus a default provider indicator and one-click `Use as default` switcher; preserves official links, show/hide toggle, test, update, and per-provider disconnect. Zero changes to PlayStation / Xbox Connected Accounts.
+
+### Verification Limitations
+- `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` could **not** be executed because `node_modules` is not installed in this sandbox.
+- Migration `supabase/migrations/0009_multi_ai_providers.sql` has **not** been applied to Supabase yet.

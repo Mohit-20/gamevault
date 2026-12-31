@@ -12,26 +12,50 @@ interface GeminiGenerateResponse {
   candidates?: Array<{
     content?: { parts?: Array<{ text?: string }> };
     groundingMetadata?: {
+      webSearchQueries?: string[];
       groundingChunks?: Array<{
         web?: { uri?: string; title?: string };
+      }>;
+      groundingSupports?: Array<{
+        segment?: { text?: string };
+        groundingChunkIndices?: number[];
       }>;
     };
   }>;
   error?: { message?: string };
 }
 
-function extractGroundedSources(json: GeminiGenerateResponse): GuideSource[] {
-  const chunks = json.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
-  const raw: Array<{ title?: string; url?: string }> = [];
+function extractGroundingData(json: GeminiGenerateResponse): {
+  sources: GuideSource[];
+  snippets: string[];
+} {
+  const meta = json.candidates?.[0]?.groundingMetadata;
+  const chunks = meta?.groundingChunks ?? [];
+  const rawSources: Array<{ title?: string; url?: string }> = [];
+
   for (const chunk of chunks) {
     if (chunk.web?.uri) {
-      raw.push({
+      rawSources.push({
         title: chunk.web.title,
         url: chunk.web.uri,
       });
     }
   }
-  return rankAndFilterGroundedSources(raw);
+
+  const snippets: string[] = [];
+  const seenSnippets = new Set<string>();
+  for (const support of meta?.groundingSupports ?? []) {
+    const text = support.segment?.text?.trim();
+    if (!text || text.length < 25 || seenSnippets.has(text)) continue;
+    seenSnippets.add(text);
+    snippets.push(text);
+    if (snippets.length >= 6) break;
+  }
+
+  return {
+    sources: rankAndFilterGroundedSources(rawSources),
+    snippets,
+  };
 }
 
 async function callGeminiEndpoint(params: {
@@ -52,8 +76,8 @@ async function callGeminiEndpoint(params: {
   };
 
   if (params.useSearchGrounding) {
-    // Gemini Google Search grounding returns real verified web sources.
-    // responseMimeType is omitted here because some Gemini versions reject combining them.
+    // Official Gemini API native Google Search grounding tool.
+    // Omit responseMimeType when tools is enabled for maximum model compatibility.
     body.tools = [{ google_search: {} }];
   }
 
@@ -64,7 +88,7 @@ async function callGeminiEndpoint(params: {
       "x-goog-api-key": params.apiKey,
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(28000),
+    signal: AbortSignal.timeout(30000),
     cache: "no-store",
   });
 }
@@ -88,8 +112,7 @@ export const geminiProvider: AiGuideProvider = {
       useSearchGrounding: wantGrounding,
     });
 
-    // If the model/endpoint rejects Google Search grounding (e.g., unsupported tool on a custom model),
-    // retry once without grounding so the user still receives a response.
+    // If a custom/older model rejects the google_search tool, retry once without it.
     if (wantGrounding && res.status === 400) {
       const errText = await res.clone().text().catch(() => "");
       const isToolError = /google_search|tool|grounding|mime/i.test(errText);
@@ -127,8 +150,13 @@ export const geminiProvider: AiGuideProvider = {
       throw new Error("Gemini returned an empty response.");
     }
 
-    const groundedSources = extractGroundedSources(json);
-    return { text, modelName, groundedSources };
+    const { sources, snippets } = extractGroundingData(json);
+    return {
+      text,
+      modelName,
+      groundedSources: sources,
+      groundedSnippets: snippets,
+    };
   },
 
   async testConnection(rawKey: string): Promise<ConnectionTestResult> {

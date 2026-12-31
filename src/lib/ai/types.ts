@@ -13,9 +13,16 @@ export interface UserAiProviderSafe {
   modelName: string | null;
   keyHint: string;
   status: "connected" | "error" | "disconnected";
+  isDefault: boolean;
   lastTestedAt: string | null;
   lastError: string | null;
   updatedAt: string;
+}
+
+export interface UserAiProvidersState {
+  gemini: UserAiProviderSafe | null;
+  groq: UserAiProviderSafe | null;
+  defaultProvider: UserAiProviderSlug | null;
 }
 
 export interface ConnectionTestResult {
@@ -118,12 +125,14 @@ export interface AiGuideResult {
   multiplePlaythroughsRequired?: boolean | null;
   estimatedDifficulty?: string | null;
   researchNote?: string | null;
+  groundedUsed?: boolean;
 }
 
 export interface AiProviderGenerateResult {
   text: string;
   modelName: string;
   groundedSources?: GuideSource[];
+  groundedSnippets?: string[];
 }
 
 export interface AiGuideProvider {

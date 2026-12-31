@@ -88,15 +88,23 @@ export async function POST(
   const { achievementId } = await context.params;
   let force = false;
   let requestedGameId: string | null = null;
+  let requestedProvider: UserAiProviderSlug | null = null;
   try {
     const raw = await req.text();
     if (raw.trim()) {
-      const parsed = JSON.parse(raw) as { force?: boolean; gameId?: string };
+      const parsed = JSON.parse(raw) as {
+        force?: boolean;
+        gameId?: string;
+        provider?: string;
+      };
       force = Boolean(parsed.force);
       requestedGameId =
         typeof parsed.gameId === "string" && parsed.gameId.trim()
           ? parsed.gameId.trim()
           : null;
+      if (parsed.provider === "gemini" || parsed.provider === "groq") {
+        requestedProvider = parsed.provider;
+      }
     }
   } catch {
     force = false;
@@ -168,9 +176,8 @@ export async function POST(
     const [aiRes, gameRes, uaRes] = await Promise.all([
       admin
         .from("user_ai_providers")
-        .select("provider, model_name, encrypted_api_key, status")
-        .eq("user_id", user.id)
-        .maybeSingle(),
+        .select("provider, model_name, encrypted_api_key, status, is_default")
+        .eq("user_id", user.id),
       admin
         .from("games")
         .select("title, release_date, genres, developer")
@@ -185,14 +192,23 @@ export async function POST(
     ]);
 
     let userProvider: UserAiProviderConfig | null = null;
-    const aiRow = aiRes.data;
-    if (aiRow?.encrypted_api_key && aiRow.status !== "disconnected") {
+    const aiRows = (aiRes.data ?? []).filter(
+      (r) => Boolean(r.encrypted_api_key) && r.status !== "disconnected"
+    );
+    const chosenRow =
+      (requestedProvider
+        ? aiRows.find((r) => r.provider === requestedProvider)
+        : undefined) ??
+      aiRows.find((r) => Boolean(r.is_default)) ??
+      aiRows[0];
+
+    if (chosenRow?.encrypted_api_key) {
       try {
-        const decryptedKey = decryptSecret(String(aiRow.encrypted_api_key));
+        const decryptedKey = decryptSecret(String(chosenRow.encrypted_api_key));
         userProvider = {
-          provider: aiRow.provider as UserAiProviderSlug,
+          provider: chosenRow.provider as UserAiProviderSlug,
           apiKey: decryptedKey,
-          modelName: aiRow.model_name ? String(aiRow.model_name) : null,
+          modelName: chosenRow.model_name ? String(chosenRow.model_name) : null,
         };
       } catch {
         userProvider = null;

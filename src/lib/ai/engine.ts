@@ -376,12 +376,17 @@ export async function generateAchievementGuide(params: {
     });
 
     // Step 2: Generate the walkthrough using the user's configured provider.
-    // Disable Gemini's extra search grounding when we already extracted real pages
-    // (saves latency & token cost), and keep it on as backup when 0 pages were extracted.
-    const useGeminiGrounding =
-      provider.name === "gemini" && research.extractedCount === 0;
+    // Gemini ALWAYS uses native Google Search grounding so real Google search results
+    // and citations are available even when third-party sites block datacenter fetches.
+    // Groq relies on the separate live webpage retrieval pipeline above.
+    const useGeminiGrounding = provider.name === "gemini";
 
-    const { text, modelName, groundedSources = [] } = await provider.generate(
+    const {
+      text,
+      modelName,
+      groundedSources = [],
+      groundedSnippets = [],
+    } = await provider.generate(
       prompt,
       {
         apiKey: params.userProvider.apiKey,
@@ -426,6 +431,13 @@ export async function generateAchievementGuide(params: {
     );
 
     const { verifiedFacts, aiInferences } = mergeStructuredNotes(parsed);
+    if (groundedSnippets.length > 0) {
+      for (const snip of groundedSnippets.slice(0, 3)) {
+        if (!verifiedFacts.includes(snip)) {
+          verifiedFacts.push(snip);
+        }
+      }
+    }
     const difficultyLabel =
       parsed.difficultyRequirement?.trim() ||
       parsed.estimatedDifficulty?.trim() ||
@@ -457,6 +469,8 @@ export async function generateAchievementGuide(params: {
       multiplePlaythroughsRequired: parsed.multiplePlaythroughsRequired,
       estimatedDifficulty: parsed.estimatedDifficulty,
       researchNote: hasReadableEvidence ? null : NO_LIVE_PAGE_MESSAGE,
+      groundedUsed:
+        groundedSources.length > 0 || groundedSnippets.length > 0,
     };
   } catch (error) {
     const msg = error instanceof Error ? error.message : "AI guide generation failed.";
