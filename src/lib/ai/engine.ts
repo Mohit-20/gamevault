@@ -409,9 +409,12 @@ export async function generateAchievementGuide(params: {
       fallbackSearchSources
     );
 
-    const hasReadableEvidence = finalSources.some(
-      (s) => s.retrievalStatus === "extracted" || s.retrievalStatus === "verified"
-    );
+    const hasReadableEvidence =
+      groundedSources.length > 0 ||
+      groundedSnippets.length > 0 ||
+      finalSources.some(
+        (s) => s.retrievalStatus === "extracted" || s.retrievalStatus === "verified"
+      );
 
     // Guard against low-value responses that only parrot the official description.
     const officialNorm = params.achievementDescription
@@ -426,7 +429,12 @@ export async function generateAchievementGuide(params: {
     const effectiveStatus = isParroted ? "incomplete" : parsed.status;
     const confidence = computeVerifiedConfidence(
       parsed.confidence,
-      finalSources,
+      groundedSources.length > 0
+        ? [
+            ...groundedSources,
+            ...finalSources.filter((s) => !groundedSources.some((g) => g.url === s.url)),
+          ]
+        : finalSources,
       effectiveStatus
     );
 

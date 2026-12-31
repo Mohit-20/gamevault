@@ -73,7 +73,7 @@ export function getDomainPriority(hostname: string): number {
  * returned by the AI provider's search grounding tool.
  */
 export function rankAndFilterGroundedSources(
-  rawSources: Array<{ title?: string; url?: string }>
+  rawSources: Array<{ title?: string; url?: string; excerptLength?: number }>
 ): GuideSource[] {
   const seen = new Set<string>();
   const ranked: Array<{ source: GuideSource; rank: number }> = [];
@@ -86,16 +86,30 @@ export function rankAndFilterGroundedSources(
     if (seen.has(normalizedUrl)) continue;
     seen.add(normalizedUrl);
 
-    const domain = parsed.hostname.toLowerCase().replace(/^www\./, "");
-    const title = raw.title?.trim() || domain;
+    const rawHost = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const rawTitle = raw.title?.trim() ?? "";
+
+    // Gemini Google Search grounding wraps URLs in vertexaisearch.cloud.google.com
+    // redirect URIs while providing the real publisher domain in chunk.web.title.
+    const isVertexRedirect =
+      rawHost === "vertexaisearch.cloud.google.com" &&
+      parsed.pathname.includes("grounding-api-redirect");
+    const displayDomain =
+      isVertexRedirect && rawTitle
+        ? rawTitle.toLowerCase().replace(/^www\./, "")
+        : rawHost;
+    const title = rawTitle || displayDomain;
+
     ranked.push({
       source: {
         title,
         url: normalizedUrl,
-        domain,
+        domain: displayDomain,
         sourceKind: "grounded",
+        retrievalStatus: "verified",
+        excerptLength: raw.excerptLength,
       },
-      rank: getDomainPriority(domain),
+      rank: getDomainPriority(displayDomain),
     });
   }
 

@@ -31,26 +31,38 @@ function extractGroundingData(json: GeminiGenerateResponse): {
 } {
   const meta = json.candidates?.[0]?.groundingMetadata;
   const chunks = meta?.groundingChunks ?? [];
-  const rawSources: Array<{ title?: string; url?: string }> = [];
+  const supports = meta?.groundingSupports ?? [];
 
-  for (const chunk of chunks) {
+  // Attribute grounded snippet text lengths back to their cited chunk index.
+  const chunkExcerptLength = new Map<number, number>();
+  const snippets: string[] = [];
+  const seenSnippets = new Set<string>();
+
+  for (const support of supports) {
+    const text = support.segment?.text?.trim();
+    if (!text || text.length < 20) continue;
+    for (const idx of support.groundingChunkIndices ?? []) {
+      chunkExcerptLength.set(
+        idx,
+        (chunkExcerptLength.get(idx) ?? 0) + text.length
+      );
+    }
+    if (!seenSnippets.has(text) && snippets.length < 6) {
+      seenSnippets.add(text);
+      snippets.push(text);
+    }
+  }
+
+  const rawSources: Array<{ title?: string; url?: string; excerptLength?: number }> = [];
+  chunks.forEach((chunk, idx) => {
     if (chunk.web?.uri) {
       rawSources.push({
         title: chunk.web.title,
         url: chunk.web.uri,
+        excerptLength: chunkExcerptLength.get(idx),
       });
     }
-  }
-
-  const snippets: string[] = [];
-  const seenSnippets = new Set<string>();
-  for (const support of meta?.groundingSupports ?? []) {
-    const text = support.segment?.text?.trim();
-    if (!text || text.length < 25 || seenSnippets.has(text)) continue;
-    seenSnippets.add(text);
-    snippets.push(text);
-    if (snippets.length >= 6) break;
-  }
+  });
 
   return {
     sources: rankAndFilterGroundedSources(rawSources),
@@ -117,6 +129,9 @@ export const geminiProvider: AiGuideProvider = {
       const errText = await res.clone().text().catch(() => "");
       const isToolError = /google_search|tool|grounding|mime/i.test(errText);
       if (isToolError) {
+        console.warn(
+          `[GameVault Gemini] google_search grounding rejected for model "${modelName}"; retrying without grounding.`
+        );
         res = await callGeminiEndpoint({
           endpoint,
           apiKey,

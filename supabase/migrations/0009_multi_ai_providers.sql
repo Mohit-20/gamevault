@@ -48,8 +48,11 @@ create unique index if not exists user_ai_providers_one_default_idx
   on public.user_ai_providers (user_id)
   where (is_default = true);
 
--- 3. Update safe view to expose is_default (still omits encrypted_api_key).
-create or replace view public.user_ai_providers_safe
+-- 3. Update safe view to expose is_default (appended at the end so PostgreSQL
+--    CREATE OR REPLACE VIEW preserves existing column positions; still omits encrypted_api_key).
+drop view if exists public.user_ai_providers_safe;
+
+create view public.user_ai_providers_safe
 with (security_invoker = true) as
 select
   id,
@@ -58,11 +61,11 @@ select
   model_name,
   key_hint,
   status,
-  is_default,
   last_tested_at,
   last_error,
   created_at,
-  updated_at
+  updated_at,
+  is_default
 from public.user_ai_providers;
 
 revoke all on public.user_ai_providers_safe from anon, public;
