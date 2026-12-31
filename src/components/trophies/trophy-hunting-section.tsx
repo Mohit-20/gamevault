@@ -879,9 +879,17 @@ export function TrophyHuntingSection({
                                 )}
 
                                 {/* Quick Overview */}
-                                {guide.summary && (
+                                {guide.summary ? (
                                   <GuideMarkdown text={guide.summary} />
-                                )}
+                                ) : guide.errorMessage ? (
+                                  <p className="rounded-lg border border-red-500/25 bg-red-500/10 px-3 py-2 text-[11px] text-red-700">
+                                    {guide.errorMessage}
+                                  </p>
+                                ) : guide.steps.length === 0 ? (
+                                  <p className="text-[11px] text-[var(--text-muted)]">
+                                    No walkthrough text was returned for this trophy. Click Refresh to try again.
+                                  </p>
+                                ) : null}
 
                                 {/* Compact key facts pills (Location, Post-game, Playthroughs) */}
                                 {(sections.locationLine ||

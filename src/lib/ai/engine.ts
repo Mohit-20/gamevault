@@ -233,17 +233,22 @@ export async function generateAchievementGuide(params: {
       sourceStatuses: [] as Awaited<ReturnType<typeof runLiveWalkthroughResearch>>["sourceStatuses"],
       extractedCount: 0,
     };
-    try {
-      research = await runLiveWalkthroughResearch({
-        gameId: params.gameId ?? "unknown-game",
-        achievementId: params.achievementId ?? "unknown-achievement",
-        gameTitle: params.gameTitle,
-        achievementTitle: params.achievementTitle,
-        platformSlug: params.platformSlug,
-        force: params.forceRefresh,
-      });
-    } catch {
-      // Proceed immediately using the selected AI provider's knowledge & grounding.
+    // Only run external DuckDuckGo scraping for Groq (which has no native search).
+    // Gemini uses native Google Search grounding directly inside its API call,
+    // avoiding wasted 16s latency that causes Vercel serverless timeouts.
+    if (provider.name !== "gemini") {
+      try {
+        research = await runLiveWalkthroughResearch({
+          gameId: params.gameId ?? "unknown-game",
+          achievementId: params.achievementId ?? "unknown-achievement",
+          gameTitle: params.gameTitle,
+          achievementTitle: params.achievementTitle,
+          platformSlug: params.platformSlug,
+          force: params.forceRefresh,
+        });
+      } catch {
+        // Proceed immediately using Groq's available knowledge.
+      }
     }
 
     const sourceNotes = research.extractedDocuments.map(
