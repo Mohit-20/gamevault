@@ -7,10 +7,12 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { UserAiProviderConfig, UserAiProviderSlug } from "@/lib/ai/types";
 
-export const maxDuration = 30;
+export const maxDuration = 35;
 
 function mapRowToGuide(row: Record<string, unknown>) {
   return {
+    achievementId: row.achievement_id ? String(row.achievement_id) : undefined,
+    gameId: row.game_id ? String(row.game_id) : undefined,
     provider: row.provider,
     modelName: row.model_name,
     status: row.status,
@@ -31,10 +33,12 @@ function mapRowToGuide(row: Record<string, unknown>) {
 }
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ achievementId: string }> }
 ) {
   const { achievementId } = await context.params;
+  const requestedGameId = req.nextUrl.searchParams.get("gameId")?.trim() || null;
+
   const supabase = await createSupabaseServerClient();
   if (!supabase) {
     return NextResponse.json({ cached: false, guide: null });
@@ -49,13 +53,23 @@ export async function GET(
   }
 
   const admin = createSupabaseAdminClient();
-  const { data: cached, error } = await admin
+  let query = admin
     .from("achievement_guides")
     .select("*")
-    .eq("achievement_id", achievementId)
-    .maybeSingle();
+    .eq("achievement_id", achievementId);
+
+  if (requestedGameId) {
+    query = query.eq("game_id", requestedGameId);
+  }
+
+  const { data: cached, error } = await query.maybeSingle();
 
   if (error || !cached) {
+    return NextResponse.json({ cached: false, guide: null });
+  }
+
+  // Defensive identity check: never return a guide associated with a different achievement.
+  if (String(cached.achievement_id) !== achievementId) {
     return NextResponse.json({ cached: false, guide: null });
   }
 
@@ -73,11 +87,16 @@ export async function POST(
 ) {
   const { achievementId } = await context.params;
   let force = false;
+  let requestedGameId: string | null = null;
   try {
     const raw = await req.text();
     if (raw.trim()) {
-      const parsed = JSON.parse(raw) as { force?: boolean };
+      const parsed = JSON.parse(raw) as { force?: boolean; gameId?: string };
       force = Boolean(parsed.force);
+      requestedGameId =
+        typeof parsed.gameId === "string" && parsed.gameId.trim()
+          ? parsed.gameId.trim()
+          : null;
     }
   } catch {
     force = false;
@@ -104,24 +123,6 @@ export async function POST(
 
     const admin = createSupabaseAdminClient();
 
-    if (!force) {
-      const { data: existing } = await admin
-        .from("achievement_guides")
-        .select("*")
-        .eq("achievement_id", achievementId)
-        .maybeSingle();
-
-      if (
-        existing &&
-        new Date(String(existing.expires_at)).getTime() > Date.now()
-      ) {
-        return NextResponse.json({
-          cached: true,
-          guide: mapRowToGuide(existing as Record<string, unknown>),
-        });
-      }
-    }
-
     const { data: achievement, error: achError } = await admin
       .from("achievements")
       .select(
@@ -134,14 +135,57 @@ export async function POST(
       return NextResponse.json({ error: "Achievement not found." }, { status: 404 });
     }
 
-    // Resolve the authenticated user's own encrypted AI provider configuration.
-    let userProvider: UserAiProviderConfig | null = null;
-    const { data: aiRow } = await admin
-      .from("user_ai_providers")
-      .select("provider, model_name, encrypted_api_key, status")
-      .eq("user_id", user.id)
-      .maybeSingle();
+    if (requestedGameId && String(achievement.game_id) !== requestedGameId) {
+      return NextResponse.json(
+        { error: "Achievement does not belong to the requested game." },
+        { status: 409 }
+      );
+    }
 
+    if (!force) {
+      const { data: existing } = await admin
+        .from("achievement_guides")
+        .select("*")
+        .eq("achievement_id", achievement.id)
+        .eq("game_id", achievement.game_id)
+        .maybeSingle();
+
+      if (
+        existing &&
+        String(existing.achievement_id) === String(achievement.id) &&
+        String(existing.game_id) === String(achievement.game_id) &&
+        new Date(String(existing.expires_at)).getTime() > Date.now()
+      ) {
+        return NextResponse.json({
+          cached: true,
+          guide: mapRowToGuide(existing as Record<string, unknown>),
+        });
+      }
+    }
+
+    // Resolve the authenticated user's own encrypted AI provider configuration,
+    // richer game metadata, and the player's current unlock status in parallel.
+    const [aiRes, gameRes, uaRes] = await Promise.all([
+      admin
+        .from("user_ai_providers")
+        .select("provider, model_name, encrypted_api_key, status")
+        .eq("user_id", user.id)
+        .maybeSingle(),
+      admin
+        .from("games")
+        .select("title, release_date, genres, developer")
+        .eq("id", achievement.game_id)
+        .maybeSingle(),
+      admin
+        .from("user_achievements")
+        .select("unlocked")
+        .eq("user_id", user.id)
+        .eq("achievement_id", achievement.id)
+        .maybeSingle(),
+    ]);
+
+    let userProvider: UserAiProviderConfig | null = null;
+    const aiRow = aiRes.data;
     if (aiRow?.encrypted_api_key && aiRow.status !== "disconnected") {
       try {
         const decryptedKey = decryptSecret(String(aiRow.encrypted_api_key));
@@ -155,20 +199,26 @@ export async function POST(
       }
     }
 
-    const { data: game } = await admin
-      .from("games")
-      .select("title")
-      .eq("id", achievement.game_id)
-      .maybeSingle();
+    const game = gameRes.data;
+    const gameGenres = Array.isArray(game?.genres)
+      ? (game.genres as string[]).filter((g) => typeof g === "string")
+      : [];
 
     const guide = await generateAchievementGuide({
+      achievementId: String(achievement.id),
+      gameId: String(achievement.game_id),
       gameTitle: game?.title ?? "Unknown game",
+      gameReleaseDate: game?.release_date ? String(game.release_date) : null,
+      gameGenres,
+      gameDeveloper: game?.developer ? String(game.developer) : null,
       platformSlug: achievement.platform_slug as "psn" | "xbox",
       achievementTitle: achievement.title,
       achievementDescription: achievement.description,
       trophyTier: achievement.trophy_tier,
       gamerscore: achievement.gamerscore,
       isHidden: Boolean(achievement.is_hidden),
+      isUnlocked:
+        typeof uaRes.data?.unlocked === "boolean" ? uaRes.data.unlocked : null,
       userProvider,
     });
 
@@ -209,9 +259,20 @@ export async function POST(
   if (!ach) {
     return NextResponse.json({ error: "Achievement not found." }, { status: 404 });
   }
+  if (requestedGameId && ach.gameId !== requestedGameId) {
+    return NextResponse.json(
+      { error: "Achievement does not belong to the requested game." },
+      { status: 409 }
+    );
+  }
   const game = db.games.find((g) => g.id === ach.gameId);
   const guide = await generateAchievementGuide({
+    achievementId: ach.id,
+    gameId: ach.gameId,
     gameTitle: game?.title ?? "Unknown game",
+    gameReleaseDate: game?.releaseDate ?? null,
+    gameGenres: game?.genres ?? [],
+    gameDeveloper: game?.developer ?? null,
     platformSlug: ach.platformSlug,
     achievementTitle: ach.title,
     achievementDescription: ach.description,

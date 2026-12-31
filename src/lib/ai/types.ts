@@ -46,21 +46,30 @@ export interface GuideSource {
   title: string;
   url: string;
   domain: string;
+  sourceKind?: "grounded" | "search";
 }
 
 export interface GuideGenerationInput {
+  achievementId?: string;
+  gameId?: string;
   gameTitle: string;
+  gameReleaseDate?: string | null;
+  gameGenres?: string[];
+  gameDeveloper?: string | null;
   platformSlug: "psn" | "xbox";
   achievementTitle: string;
   achievementDescription: string | null;
   trophyTier: "bronze" | "silver" | "gold" | "platinum" | null;
   gamerscore: number | null;
   isHidden: boolean;
+  isUnlocked?: boolean | null;
   sources: GuideSource[];
   sourceNotes: string[];
 }
 
 export interface AiGuideResult {
+  achievementId?: string;
+  gameId?: string;
   provider: AiProviderName;
   modelName: string | null;
   status: GuideStatus;
@@ -78,6 +87,18 @@ export interface AiGuideResult {
   retrievedAt: string;
   expiresAt: string;
   errorMessage?: string;
+  missionOrLocation?: string | null;
+  proTips?: string[];
+  commonMistakes?: string[];
+  postGameAvailable?: boolean | null;
+  multiplePlaythroughsRequired?: boolean | null;
+  estimatedDifficulty?: string | null;
+}
+
+export interface AiProviderGenerateResult {
+  text: string;
+  modelName: string;
+  groundedSources?: GuideSource[];
 }
 
 export interface AiGuideProvider {
@@ -85,7 +106,8 @@ export interface AiGuideProvider {
   defaultModel: string;
   generate: (
     prompt: string,
-    credentials: { apiKey: string; modelName?: string | null }
-  ) => Promise<{ text: string; modelName: string }>;
+    credentials: { apiKey: string; modelName?: string | null },
+    options?: { useSearchGrounding?: boolean }
+  ) => Promise<AiProviderGenerateResult>;
   testConnection: (apiKey: string) => Promise<ConnectionTestResult>;
 }

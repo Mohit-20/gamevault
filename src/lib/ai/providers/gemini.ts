@@ -1,11 +1,78 @@
-import type { AiGuideProvider, ConnectionTestResult } from "@/lib/ai/types";
+import { rankAndFilterGroundedSources } from "@/lib/ai/research";
+import type {
+  AiGuideProvider,
+  AiProviderGenerateResult,
+  ConnectionTestResult,
+  GuideSource,
+} from "@/lib/ai/types";
 
 export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+
+interface GeminiGenerateResponse {
+  candidates?: Array<{
+    content?: { parts?: Array<{ text?: string }> };
+    groundingMetadata?: {
+      groundingChunks?: Array<{
+        web?: { uri?: string; title?: string };
+      }>;
+    };
+  }>;
+  error?: { message?: string };
+}
+
+function extractGroundedSources(json: GeminiGenerateResponse): GuideSource[] {
+  const chunks = json.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+  const raw: Array<{ title?: string; url?: string }> = [];
+  for (const chunk of chunks) {
+    if (chunk.web?.uri) {
+      raw.push({
+        title: chunk.web.title,
+        url: chunk.web.uri,
+      });
+    }
+  }
+  return rankAndFilterGroundedSources(raw);
+}
+
+async function callGeminiEndpoint(params: {
+  endpoint: string;
+  apiKey: string;
+  prompt: string;
+  useSearchGrounding: boolean;
+}): Promise<Response> {
+  const body: Record<string, unknown> = {
+    contents: [{ parts: [{ text: params.prompt }] }],
+    generationConfig: params.useSearchGrounding
+      ? { temperature: 0.15, maxOutputTokens: 2048 }
+      : {
+          temperature: 0.15,
+          maxOutputTokens: 2048,
+          responseMimeType: "application/json",
+        },
+  };
+
+  if (params.useSearchGrounding) {
+    // Gemini Google Search grounding returns real verified web sources.
+    // responseMimeType is omitted here because some Gemini versions reject combining them.
+    body.tools = [{ google_search: {} }];
+  }
+
+  return fetch(params.endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": params.apiKey,
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(28000),
+    cache: "no-store",
+  });
+}
 
 export const geminiProvider: AiGuideProvider = {
   name: "gemini",
   defaultModel: DEFAULT_GEMINI_MODEL,
-  async generate(prompt, credentials) {
+  async generate(prompt, credentials, options): Promise<AiProviderGenerateResult> {
     const apiKey = credentials.apiKey.trim();
     if (!apiKey) {
       throw new Error("Gemini API key is missing.");
@@ -13,22 +80,28 @@ export const geminiProvider: AiGuideProvider = {
     const modelName = credentials.modelName?.trim() || DEFAULT_GEMINI_MODEL;
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
 
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: "application/json",
-        },
-      }),
-      signal: AbortSignal.timeout(20000),
-      cache: "no-store",
+    const wantGrounding = options?.useSearchGrounding !== false;
+    let res = await callGeminiEndpoint({
+      endpoint,
+      apiKey,
+      prompt,
+      useSearchGrounding: wantGrounding,
     });
+
+    // If the model/endpoint rejects Google Search grounding (e.g., unsupported tool on a custom model),
+    // retry once without grounding so the user still receives a response.
+    if (wantGrounding && res.status === 400) {
+      const errText = await res.clone().text().catch(() => "");
+      const isToolError = /google_search|tool|grounding|mime/i.test(errText);
+      if (isToolError) {
+        res = await callGeminiEndpoint({
+          endpoint,
+          apiKey,
+          prompt,
+          useSearchGrounding: false,
+        });
+      }
+    }
 
     if (res.status === 400 || res.status === 401 || res.status === 403) {
       throw new Error("Gemini API key was rejected. Update it in Settings.");
@@ -43,17 +116,19 @@ export const geminiProvider: AiGuideProvider = {
       throw new Error(`Gemini request failed (${res.status}).`);
     }
 
-    const json = (await res.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
-    };
+    const json = (await res.json()) as GeminiGenerateResponse;
+    const text =
+      json.candidates?.[0]?.content?.parts
+        ?.map((part) => part.text ?? "")
+        .join("")
+        .trim() ?? "";
 
-    const text = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? "";
     if (!text) {
       throw new Error("Gemini returned an empty response.");
     }
-    return { text, modelName };
+
+    const groundedSources = extractGroundedSources(json);
+    return { text, modelName, groundedSources };
   },
 
   async testConnection(rawKey: string): Promise<ConnectionTestResult> {

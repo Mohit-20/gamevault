@@ -1,11 +1,15 @@
-import type { AiGuideProvider, ConnectionTestResult } from "@/lib/ai/types";
+import type {
+  AiGuideProvider,
+  AiProviderGenerateResult,
+  ConnectionTestResult,
+} from "@/lib/ai/types";
 
 export const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
 
 export const groqProvider: AiGuideProvider = {
   name: "groq",
   defaultModel: DEFAULT_GROQ_MODEL,
-  async generate(prompt, credentials) {
+  async generate(prompt, credentials): Promise<AiProviderGenerateResult> {
     const apiKey = credentials.apiKey.trim();
     if (!apiKey) {
       throw new Error("Groq API key is missing.");
@@ -20,18 +24,19 @@ export const groqProvider: AiGuideProvider = {
       },
       body: JSON.stringify({
         model: modelName,
-        temperature: 0.2,
+        temperature: 0.15,
+        max_tokens: 1800,
         response_format: { type: "json_object" },
         messages: [
           {
             role: "system",
             content:
-              "You are a factual gaming trophy/achievement guide assistant. Return valid JSON only. Never invent verified facts.",
+              "You are an experienced trophy and achievement walkthrough author. Return valid JSON only. Explain HOW to unlock the exact achievement with concrete, actionable steps. Never merely restate the official description, and never invent mission names, NPCs, or requirements when uncertain.",
           },
           { role: "user", content: prompt },
         ],
       }),
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(25000),
       cache: "no-store",
     });
 
@@ -56,7 +61,7 @@ export const groqProvider: AiGuideProvider = {
     if (!text) {
       throw new Error("Groq returned an empty response.");
     }
-    return { text, modelName };
+    return { text, modelName, groundedSources: [] };
   },
 
   async testConnection(rawKey: string): Promise<ConnectionTestResult> {

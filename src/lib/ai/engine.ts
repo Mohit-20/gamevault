@@ -1,12 +1,16 @@
 import { z } from "zod";
 import { geminiProvider } from "@/lib/ai/providers/gemini";
 import { groqProvider } from "@/lib/ai/providers/groq";
-import { buildReferenceSources } from "@/lib/ai/research";
+import {
+  buildReferenceSources,
+  computeVerifiedConfidence,
+} from "@/lib/ai/research";
 import type {
   AiGuideProvider,
   AiGuideResult,
   ConnectionTestResult,
   GuideGenerationInput,
+  GuideSource,
   UserAiProviderConfig,
   UserAiProviderSlug,
 } from "@/lib/ai/types";
@@ -14,8 +18,11 @@ import type {
 const aiOutputSchema = z.object({
   status: z.enum(["available", "incomplete", "unavailable"]).default("incomplete"),
   summary: z.string().nullable().default(null),
-  steps: z.array(z.string()).max(12).default([]),
-  prerequisites: z.array(z.string()).max(8).default([]),
+  missionOrLocation: z.string().nullable().optional().default(null),
+  steps: z.array(z.string()).max(14).default([]),
+  prerequisites: z.array(z.string()).max(10).default([]),
+  proTips: z.array(z.string()).max(8).optional().default([]),
+  commonMistakes: z.array(z.string()).max(6).optional().default([]),
   stage: z
     .enum([
       "story",
@@ -29,11 +36,14 @@ const aiOutputSchema = z.object({
     ])
     .default("unknown"),
   isMissable: z.boolean().nullable().default(null),
+  postGameAvailable: z.boolean().nullable().optional().default(null),
+  multiplePlaythroughsRequired: z.boolean().nullable().optional().default(null),
   difficultyRequirement: z.string().nullable().default(null),
+  estimatedDifficulty: z.string().nullable().optional().default(null),
   containsSpoilers: z.boolean().default(false),
   confidence: z.enum(["high", "medium", "low"]).default("low"),
-  verifiedFacts: z.array(z.string()).max(8).default([]),
-  aiInferences: z.array(z.string()).max(8).default([]),
+  verifiedFacts: z.array(z.string()).max(10).default([]),
+  aiInferences: z.array(z.string()).max(10).default([]),
 });
 
 const PROVIDERS: Record<UserAiProviderSlug, AiGuideProvider> = {
@@ -55,6 +65,31 @@ export async function testAiProviderConnection(
   return provider.testConnection(apiKey);
 }
 
+/**
+ * Extracts a JSON object cleanly whether the model returned bare JSON,
+ * markdown-fenced JSON, or JSON wrapped in brief prose (common with search grounding).
+ */
+function parseModelJson(rawText: string): unknown {
+  const trimmed = rawText.trim();
+  const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fencedMatch?.[1]?.trim() ?? trimmed;
+
+  try {
+    return JSON.parse(candidate) as unknown;
+  } catch {
+    const start = candidate.indexOf("{");
+    const end = candidate.lastIndexOf("}");
+    if (start !== -1 && end > start) {
+      return JSON.parse(candidate.slice(start, end + 1)) as unknown;
+    }
+    throw new Error("AI response did not contain valid JSON.");
+  }
+}
+
+function normalizeForCompare(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
 export function buildGuidePrompt(input: GuideGenerationInput): string {
   const kindLabel =
     input.platformSlug === "psn" ? "PlayStation Trophy" : "Xbox Achievement";
@@ -67,30 +102,72 @@ export function buildGuidePrompt(input: GuideGenerationInput): string {
       ? `Gamerscore: ${input.gamerscore}G`
       : "Gamerscore: unknown";
 
-  return [
-    `Produce a concise, original, step-by-step unlock guide for this ${kindLabel}.`,
-    `Game: ${input.gameTitle}`,
-    `Title: ${input.achievementTitle}`,
-    `Official description: ${input.achievementDescription ?? "Not provided (possibly hidden or unavailable)"}`,
+  const gameContextLines = [
+    `Game Title: ${input.gameTitle}`,
+    input.gameId ? `Game ID: ${input.gameId}` : null,
+    input.gameDeveloper ? `Developer: ${input.gameDeveloper}` : null,
+    input.gameReleaseDate ? `Release Date: ${input.gameReleaseDate}` : null,
+    input.gameGenres && input.gameGenres.length > 0
+      ? `Genres: ${input.gameGenres.join(", ")}`
+      : null,
+  ].filter(Boolean) as string[];
+
+  const achContextLines = [
+    `Platform: ${kindLabel}`,
+    input.achievementId ? `Achievement/Trophy ID: ${input.achievementId}` : null,
+    `Exact Achievement Title: "${input.achievementTitle}"`,
+    `Official Description: ${input.achievementDescription ?? "Not provided (possibly hidden or unavailable)"}`,
     valueLabel,
-    `Hidden in platform UI: ${input.isHidden ? "yes" : "no"}`,
+    `Hidden in Platform UI: ${input.isHidden ? "yes" : "no"}`,
+    typeof input.isUnlocked === "boolean"
+      ? `Player Current Status: ${input.isUnlocked ? "Already unlocked" : "Locked"}`
+      : null,
+  ].filter(Boolean) as string[];
+
+  return [
+    `You are an experienced trophy/achievement guide author writing a verified, actionable walkthrough for ONE specific ${kindLabel}.`,
     "",
-    "Rules:",
-    "- Do NOT copy copyrighted walkthrough text verbatim; write concise original instructions.",
-    "- Separate verifiedFacts (directly stated by the official description/metadata) from aiInferences (strategy/advice from general knowledge).",
-    '- If you are not sure how to unlock it or information is missing, set status to "incomplete" or "unavailable" and confidence to "low".',
-    "- Never assume an achievement is missable or difficulty-locked without clear support; use null when unsure.",
-    "- Set containsSpoilers=true if the guidance mentions late-game story events, endings, or hidden plot twists.",
+    "=== EXACT TARGET (DO NOT MIX WITH ANY OTHER ACHIEVEMENT) ===",
+    ...gameContextLines,
+    ...achContextLines,
     "",
-    "Return ONLY valid JSON with these keys:",
+    "=== RESEARCH PRIORITY ===",
+    "If you have web search available, search specifically for the exact game title and exact achievement title above, prioritizing:",
+    "1. Official game documentation and developer sources",
+    "2. PSNProfiles",
+    "3. TrueAchievements",
+    "4. TrueTrophies",
+    "5. Established walkthrough sites (PowerPyx, IGN, Polygon, Eurogamer, Game8, Fextralife, etc.)",
+    "6. Other credible community guides",
+    "",
+    "=== WALKTHROUGH QUALITY RULES ===",
+    `- CRITICAL: Do NOT simply repeat or paraphrase the official description ("${input.achievementDescription ?? input.achievementTitle}"). Explain HOW to unlock it, not just WHAT it requires.`,
+    "- Every detail must match THIS exact achievement title and game. Never confuse it with a neighboring or differently named mission/trophy.",
+    "- Include where verified: exact mission/activity/location, prerequisites before attempting, concrete numbered step-by-step instructions, specific objectives/actions/NPCs/items/collectibles, recommended strategy/pro tips, difficulty or timing considerations, and common mistakes that prevent unlocking.",
+    "- State whether it is missable, whether it can be completed after finishing the main story (postGameAvailable), and whether multiple playthroughs are required — use null whenever unsure instead of guessing.",
+    "- Do NOT invent mission names, NPC names, locations, collectibles, or unlock conditions.",
+    '- If reliable instructions cannot be verified for this exact achievement, set status to "incomplete" or "unavailable", confidence to "low", and explain honestly what is unknown.',
+    "- Never copy copyrighted walkthrough text verbatim; synthesize concise, original, practical instructions.",
+    "- Separate verifiedFacts (directly confirmed from official metadata or reliable guides) from aiInferences (helpful strategy, loadouts, or general advice).",
+    "- Set containsSpoilers=true if the walkthrough mentions late-game story events, character fates, endings, or hidden twists.",
+    "- Keep sections clean and omit irrelevant filler (use [] or null when not applicable).",
+    "",
+    "=== OUTPUT FORMAT ===",
+    "Return ONLY a single valid JSON object (no commentary before or after) matching this exact structure:",
     `{
   "status": "available" | "incomplete" | "unavailable",
   "summary": string | null,
+  "missionOrLocation": string | null,
   "steps": string[],
   "prerequisites": string[],
+  "proTips": string[],
+  "commonMistakes": string[],
   "stage": "story" | "missable" | "collectible" | "difficulty" | "multiplayer" | "post_game" | "cleanup" | "unknown",
   "isMissable": boolean | null,
+  "postGameAvailable": boolean | null,
+  "multiplePlaythroughsRequired": boolean | null,
   "difficultyRequirement": string | null,
+  "estimatedDifficulty": string | null,
   "containsSpoilers": boolean,
   "confidence": "high" | "medium" | "low",
   "verifiedFacts": string[],
@@ -103,18 +180,80 @@ function buildExpiresAt(now: Date): string {
   return new Date(now.getTime() + CACHE_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString();
 }
 
+function mergeStructuredNotes(parsed: z.infer<typeof aiOutputSchema>) {
+  const verifiedFacts = [...parsed.verifiedFacts];
+  const aiInferences = [...parsed.aiInferences];
+
+  if (parsed.missionOrLocation?.trim()) {
+    const line = `Location / Mission: ${parsed.missionOrLocation.trim()}`;
+    if (!verifiedFacts.some((f) => f.toLowerCase().startsWith("location / mission:"))) {
+      verifiedFacts.unshift(line);
+    }
+  }
+  if (parsed.postGameAvailable === true) {
+    const line = "Post-game: Can be completed after the main story.";
+    if (!verifiedFacts.some((f) => f.toLowerCase().startsWith("post-game:"))) {
+      verifiedFacts.push(line);
+    }
+  } else if (parsed.postGameAvailable === false) {
+    const line = "Post-game: Cannot be completed after the main story (complete before the point of no return).";
+    if (!verifiedFacts.some((f) => f.toLowerCase().startsWith("post-game:"))) {
+      verifiedFacts.push(line);
+    }
+  }
+  if (parsed.multiplePlaythroughsRequired === true) {
+    const line = "Playthroughs: Multiple playthroughs required.";
+    if (!verifiedFacts.some((f) => f.toLowerCase().startsWith("playthroughs:"))) {
+      verifiedFacts.push(line);
+    }
+  } else if (parsed.multiplePlaythroughsRequired === false) {
+    const line = "Playthroughs: Unlockable in a single playthrough.";
+    if (!verifiedFacts.some((f) => f.toLowerCase().startsWith("playthroughs:"))) {
+      verifiedFacts.push(line);
+    }
+  }
+
+  for (const tip of parsed.proTips ?? []) {
+    const clean = tip.trim();
+    if (!clean) continue;
+    const tagged = clean.toLowerCase().startsWith("pro tip:") ? clean : `Pro tip: ${clean}`;
+    if (!aiInferences.includes(tagged)) {
+      aiInferences.push(tagged);
+    }
+  }
+
+  for (const mistake of parsed.commonMistakes ?? []) {
+    const clean = mistake.trim();
+    if (!clean) continue;
+    const tagged = clean.toLowerCase().startsWith("common mistake:")
+      ? clean
+      : `Common mistake: ${clean}`;
+    if (!aiInferences.includes(tagged)) {
+      aiInferences.push(tagged);
+    }
+  }
+
+  return { verifiedFacts, aiInferences };
+}
+
 export async function generateAchievementGuide(params: {
+  achievementId?: string;
+  gameId?: string;
   gameTitle: string;
+  gameReleaseDate?: string | null;
+  gameGenres?: string[];
+  gameDeveloper?: string | null;
   platformSlug: "psn" | "xbox";
   achievementTitle: string;
   achievementDescription: string | null;
   trophyTier: "bronze" | "silver" | "gold" | "platinum" | null;
   gamerscore: number | null;
   isHidden: boolean;
+  isUnlocked?: boolean | null;
   userProvider: UserAiProviderConfig | null;
 }): Promise<AiGuideResult> {
   const now = new Date();
-  const sources = buildReferenceSources({
+  const fallbackSearchSources = buildReferenceSources({
     gameTitle: params.gameTitle,
     achievementTitle: params.achievementTitle,
     platformSlug: params.platformSlug,
@@ -122,6 +261,8 @@ export async function generateAchievementGuide(params: {
 
   if (!params.userProvider || !params.userProvider.apiKey.trim()) {
     return {
+      achievementId: params.achievementId,
+      gameId: params.gameId,
       provider: "unavailable",
       modelName: null,
       status: "unavailable",
@@ -138,7 +279,7 @@ export async function generateAchievementGuide(params: {
         ? [`Official description: ${params.achievementDescription}`]
         : [],
       aiInferences: [],
-      sources,
+      sources: fallbackSearchSources,
       retrievedAt: now.toISOString(),
       expiresAt: buildExpiresAt(now),
       errorMessage: "No AI provider configured for this account.",
@@ -149,46 +290,91 @@ export async function generateAchievementGuide(params: {
 
   try {
     const prompt = buildGuidePrompt({
+      achievementId: params.achievementId,
+      gameId: params.gameId,
       gameTitle: params.gameTitle,
+      gameReleaseDate: params.gameReleaseDate,
+      gameGenres: params.gameGenres,
+      gameDeveloper: params.gameDeveloper,
       platformSlug: params.platformSlug,
       achievementTitle: params.achievementTitle,
       achievementDescription: params.achievementDescription,
       trophyTier: params.trophyTier,
       gamerscore: params.gamerscore,
       isHidden: params.isHidden,
-      sources,
+      isUnlocked: params.isUnlocked,
+      sources: fallbackSearchSources,
       sourceNotes: [],
     });
 
-    const { text, modelName } = await provider.generate(prompt, {
-      apiKey: params.userProvider.apiKey,
-      modelName: params.userProvider.modelName,
-    });
-    const cleaned = text.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-    const rawJson = JSON.parse(cleaned) as unknown;
+    const { text, modelName, groundedSources = [] } = await provider.generate(
+      prompt,
+      {
+        apiKey: params.userProvider.apiKey,
+        modelName: params.userProvider.modelName,
+      },
+      { useSearchGrounding: provider.name === "gemini" }
+    );
+
+    const rawJson = parseModelJson(text);
     const parsed = aiOutputSchema.parse(rawJson);
 
+    // Guard against low-value responses that only parrot the official description.
+    const officialNorm = params.achievementDescription
+      ? normalizeForCompare(params.achievementDescription)
+      : "";
+    const summaryNorm = parsed.summary ? normalizeForCompare(parsed.summary) : "";
+    const isParroted =
+      parsed.steps.length === 0 &&
+      Boolean(officialNorm) &&
+      summaryNorm === officialNorm;
+
+    const effectiveStatus = isParroted ? "incomplete" : parsed.status;
+    const finalSources: GuideSource[] =
+      groundedSources.length > 0 ? groundedSources : fallbackSearchSources;
+    const confidence = computeVerifiedConfidence(
+      parsed.confidence,
+      groundedSources,
+      effectiveStatus
+    );
+
+    const { verifiedFacts, aiInferences } = mergeStructuredNotes(parsed);
+    const difficultyLabel =
+      parsed.difficultyRequirement?.trim() ||
+      parsed.estimatedDifficulty?.trim() ||
+      null;
+
     return {
+      achievementId: params.achievementId,
+      gameId: params.gameId,
       provider: provider.name,
       modelName,
-      status: parsed.status,
+      status: effectiveStatus,
       summary: parsed.summary,
       steps: parsed.steps,
       prerequisites: parsed.prerequisites,
       stage: parsed.stage,
       isMissable: parsed.isMissable,
-      difficultyRequirement: parsed.difficultyRequirement,
+      difficultyRequirement: difficultyLabel,
       containsSpoilers: parsed.containsSpoilers,
-      confidence: parsed.confidence,
-      verifiedFacts: parsed.verifiedFacts,
-      aiInferences: parsed.aiInferences,
-      sources,
+      confidence,
+      verifiedFacts,
+      aiInferences,
+      sources: finalSources,
       retrievedAt: now.toISOString(),
       expiresAt: buildExpiresAt(now),
+      missionOrLocation: parsed.missionOrLocation,
+      proTips: parsed.proTips,
+      commonMistakes: parsed.commonMistakes,
+      postGameAvailable: parsed.postGameAvailable,
+      multiplePlaythroughsRequired: parsed.multiplePlaythroughsRequired,
+      estimatedDifficulty: parsed.estimatedDifficulty,
     };
   } catch (error) {
     const msg = error instanceof Error ? error.message : "AI guide generation failed.";
     return {
+      achievementId: params.achievementId,
+      gameId: params.gameId,
       provider: provider.name,
       modelName: null,
       status: "unavailable",
@@ -204,7 +390,7 @@ export async function generateAchievementGuide(params: {
         ? [`Official description: ${params.achievementDescription}`]
         : [],
       aiInferences: [],
-      sources,
+      sources: fallbackSearchSources,
       retrievedAt: now.toISOString(),
       expiresAt: buildExpiresAt(now),
       errorMessage: msg,

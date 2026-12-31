@@ -60,7 +60,7 @@ export async function GET(req: NextRequest) {
     admin
       .from("achievement_guides")
       .select(
-        "achievement_id, provider, model_name, status, summary, steps, prerequisites, stage, is_missable, difficulty_requirement, contains_spoilers, confidence, verified_facts, ai_inferences, sources, retrieved_at, expires_at"
+        "achievement_id, game_id, provider, model_name, status, summary, steps, prerequisites, stage, is_missable, difficulty_requirement, contains_spoilers, confidence, verified_facts, ai_inferences, sources, retrieved_at, expires_at"
       )
       .eq("game_id", gameId),
   ]);

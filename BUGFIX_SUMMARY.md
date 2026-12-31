@@ -841,3 +841,32 @@ Moved AI provider configuration to per-user encrypted credentials persisted in S
 ### Verification Limitations
 - `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` could **not** be executed because `node_modules` is not installed in this sandbox.
 - Migration `supabase/migrations/0008_user_ai_providers.sql` has **not** been applied to Supabase.
+
+
+---
+
+## Session 12 — AI Gaming Guide Quality, Grounding & Mapping Race Fix
+
+**Date:** 2026-12-31
+**Status:** `FIXED — TESTING PENDING`
+
+### Root Causes Identified
+1. **Generic responses / parroted descriptions:** `src/lib/ai/engine.ts` passed `sourceNotes: []` with no live web search, and its prompt asked for a "concise" guide without game metadata (release date, genre, developer, unlock status) or anti-parroting rules. Static search URLs (`psnprofiles.com/search/...`) were displayed as "Sources" even though no page had been read.
+2. **Achievement-to-guide mapping race conditions:**
+   - `src/components/trophies/trophy-hunting-section.tsx` used a single scalar `guideLoadingId` instead of per-achievement loading state and had no request-sequence guard or game-switch reset. Concurrent requests could clear spinners prematurely or risk applying stale responses.
+   - `src/app/api/guides/[achievementId]/route.ts` did not verify `gameId` against `achievement.game_id` or return `achievementId`/`gameId` in the response payload for client-side verification.
+   - Without live web search grounding, Gemini could also confuse similarly themed achievements/missions within the same game (e.g., Supply & Demand vs. Randy's final mission).
+
+### Changes Made
+- `src/lib/ai/types.ts`: Added `achievementId`, `gameId`, `gameReleaseDate`, `gameGenres`, `gameDeveloper`, `isUnlocked` to `GuideGenerationInput`; added `sourceKind?: "grounded" | "search"` to `GuideSource`; added optional walkthrough fields (`missionOrLocation`, `proTips`, `commonMistakes`, `postGameAvailable`, `multiplePlaythroughsRequired`, `estimatedDifficulty`) and `groundedSources` on provider results.
+- `src/lib/ai/research.ts`: Added prioritized domain ranking (official docs → PSNProfiles/TrueAchievements/TrueTrophies → PowerPyx/IGN/Polygon/Eurogamer/etc.), `rankAndFilterGroundedSources()`, and evidence-based `computeVerifiedConfidence()` (`high` requires ≥ 2 distinct grounded domains, `medium` requires ≥ 1 grounded domain, never claims `high` from parametric memory alone). Marked fallback search URLs explicitly as `sourceKind: "search"`.
+- `src/lib/ai/providers/gemini.ts`: Enabled native Gemini Google Search grounding (`tools: [{ google_search: {} }]`) with automatic single retry without grounding if a custom model returns a tool/MIME 400 error. Extracts real `groundingMetadata.groundingChunks` URLs and titles as `groundedSources`.
+- `src/lib/ai/providers/groq.ts`: Increased `max_tokens` to 1800 and strengthened the system prompt to forbid parroting descriptions or inventing details.
+- `src/lib/ai/engine.ts`: Upgraded `buildGuidePrompt()` with exact game/achievement identity, unlock status, metadata, walkthrough requirements (mission/location, prerequisites, step-by-step instructions, pro tips, common mistakes, missable/post-game/playthrough flags), and strict anti-hallucination rules. Added robust `parseModelJson()` extraction, anti-parrot check (downgrades empty-step description echoes to `incomplete`/`low`), and structured note merging so everything persists in the existing `achievement_guides` table without requiring a new migration.
+- `src/app/api/guides/[achievementId]/route.ts`: Validates optional `gameId` against `achievement.game_id` (`409` on mismatch), validates cached row identity on both `GET` and `POST`, loads richer game metadata (`release_date`, `genres`, `developer`) and `user_achievements.unlocked`, and returns `achievementId` & `gameId` on every response.
+- `src/app/api/trophies/hunting/route.ts`: Added `game_id` to cached guides `SELECT`.
+- `src/components/trophies/trophy-hunting-section.tsx`: Replaced scalar `guideLoadingId` with per-achievement `guideLoadingIds`, added `activeGameIdRef` + per-achievement `requestSeqRef`, reset state on `gameId` change, verified `achievementId`/`gameId` before caching in state, and added mobile-friendly collapsible guide sections (`Prerequisites`, `Step-by-step walkthrough`, `Pro tips & strategy`, `Common mistakes to avoid`, `Verified facts`) plus clear separation between `Sources used` (grounded) and `Search references`.
+
+### Verification Limitations
+- `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` could **not** be executed because `node_modules` is not installed in this sandbox.
+- Live Gemini search-grounding tests with multiple achievements from the same game must be run in the deployed/local environment.

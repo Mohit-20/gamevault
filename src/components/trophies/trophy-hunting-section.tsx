@@ -12,15 +12,24 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Lightbulb,
+  ListChecks,
   Loader2,
+  MapPin,
   RefreshCw,
+  ShieldCheck,
   Sparkles,
   Trophy,
 } from "lucide-react";
 import { Button, Card, Select, TrophyTierBadge } from "@/components/ui/primitives";
 import { cn, formatRelativeDate, formatShortDate } from "@/lib/utils";
 import type { Achievement, UserAchievement } from "@/types/gamevault";
-import type { GuideConfidence, GuideSource, GuideStage, HuntingStage } from "@/lib/ai/types";
+import type {
+  GuideConfidence,
+  GuideSource,
+  GuideStage,
+  HuntingStage,
+} from "@/lib/ai/types";
 
 interface HuntingNoteRow {
   achievement_id: string;
@@ -31,6 +40,8 @@ interface HuntingNoteRow {
 }
 
 interface CachedGuide {
+  achievementId?: string;
+  gameId?: string;
   provider: string;
   modelName: string | null;
   status: "available" | "incomplete" | "unavailable";
@@ -71,6 +82,136 @@ type FilterTab =
   | "multiplayer"
   | "post_game";
 
+interface ParsedGuideSections {
+  locationLine: string | null;
+  postGameLine: string | null;
+  playthroughLine: string | null;
+  verifiedFacts: string[];
+  proTips: string[];
+  commonMistakes: string[];
+  otherInferences: string[];
+  groundedSources: GuideSource[];
+  searchSources: GuideSource[];
+}
+
+function extractGuideSections(guide: CachedGuide): ParsedGuideSections {
+  let locationLine: string | null = null;
+  let postGameLine: string | null = null;
+  let playthroughLine: string | null = null;
+  const verifiedFacts: string[] = [];
+
+  for (const fact of guide.verifiedFacts) {
+    const clean = fact.trim();
+    if (!clean) continue;
+    if (/^location\s*\/\s*mission:/i.test(clean)) {
+      locationLine = clean.replace(/^location\s*\/\s*mission:\s*/i, "").trim();
+    } else if (/^post-game:/i.test(clean)) {
+      postGameLine = clean.replace(/^post-game:\s*/i, "").trim();
+    } else if (/^playthroughs:/i.test(clean)) {
+      playthroughLine = clean.replace(/^playthroughs:\s*/i, "").trim();
+    } else {
+      verifiedFacts.push(clean);
+    }
+  }
+
+  const proTips: string[] = [];
+  const commonMistakes: string[] = [];
+  const otherInferences: string[] = [];
+
+  for (const item of guide.aiInferences) {
+    const clean = item.trim();
+    if (!clean) continue;
+    if (/^pro tip:/i.test(clean)) {
+      proTips.push(clean.replace(/^pro tip:\s*/i, "").trim());
+    } else if (/^common mistake:/i.test(clean)) {
+      commonMistakes.push(clean.replace(/^common mistake:\s*/i, "").trim());
+    } else {
+      otherInferences.push(clean);
+    }
+  }
+
+  const groundedSources = guide.sources.filter((s) => s.sourceKind === "grounded");
+  const searchSources = guide.sources.filter((s) => s.sourceKind !== "grounded");
+
+  return {
+    locationLine,
+    postGameLine,
+    playthroughLine,
+    verifiedFacts,
+    proTips,
+    commonMistakes,
+    otherInferences,
+    groundedSources,
+    searchSources,
+  };
+}
+
+function confidenceBadgeClass(confidence: GuideConfidence): string {
+  if (confidence === "high") {
+    return "bg-emerald-500/10 text-emerald-800 border border-emerald-500/25";
+  }
+  if (confidence === "medium") {
+    return "bg-amber-500/10 text-amber-800 border border-amber-500/25";
+  }
+  return "bg-[var(--surface-subtle)] text-[var(--text-secondary)] border border-[var(--border)]";
+}
+
+function GuideSection({
+  id,
+  title,
+  icon,
+  defaultOpen = true,
+  tone = "default",
+  children,
+}: {
+  id: string;
+  title: string;
+  icon?: React.ReactNode;
+  defaultOpen?: boolean;
+  tone?: "default" | "warning" | "success" | "muted";
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = React.useState(defaultOpen);
+  const toneClass =
+    tone === "warning"
+      ? "border-amber-500/25 bg-amber-500/10"
+      : tone === "success"
+      ? "border-emerald-500/20 bg-emerald-500/5"
+      : tone === "muted"
+      ? "border-[var(--border)] bg-[var(--surface-subtle)]/60"
+      : "border-[var(--border)] bg-[var(--surface)]";
+
+  return (
+    <div className={cn("rounded-lg border overflow-hidden", toneClass)}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-controls={`guide-section-${id}`}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[11px] font-semibold text-[var(--text)] hover:bg-[var(--surface-hover)]/40 cursor-pointer"
+      >
+        <span className="inline-flex items-center gap-1.5 min-w-0">
+          {icon}
+          <span className="truncate">{title}</span>
+        </span>
+        {open ? (
+          <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+        ) : (
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+        )}
+      </button>
+      {open && (
+        <div
+          id={`guide-section-${id}`}
+          className="px-3 pb-2.5 pt-0.5 text-[11px] leading-relaxed"
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function TrophyHuntingSection({
   gameId,
   achievements,
@@ -88,9 +229,21 @@ export function TrophyHuntingSection({
   const [notesByAch, setNotesByAch] = React.useState<Record<string, HuntingNoteRow>>({});
   const [guidesByAch, setGuidesByAch] = React.useState<Record<string, CachedGuide>>({});
   const [guideOpenId, setGuideOpenId] = React.useState<string | null>(null);
-  const [guideLoadingId, setGuideLoadingId] = React.useState<string | null>(null);
+  const [guideLoadingIds, setGuideLoadingIds] = React.useState<Record<string, boolean>>({});
   const [revealedSpoilerIds, setRevealedSpoilerIds] = React.useState<Record<string, boolean>>({});
   const [migrationPending, setMigrationPending] = React.useState(false);
+
+  const activeGameIdRef = React.useRef(gameId);
+  const requestSeqRef = React.useRef<Record<string, number>>({});
+
+  React.useEffect(() => {
+    activeGameIdRef.current = gameId;
+    setNotesByAch({});
+    setGuidesByAch({});
+    setGuideOpenId(null);
+    setGuideLoadingIds({});
+    setRevealedSpoilerIds({});
+  }, [gameId]);
 
   const uaByAch = React.useMemo(
     () => new Map(userAchievements.map((u) => [u.achievementId, u])),
@@ -100,7 +253,9 @@ export function TrophyHuntingSection({
   React.useEffect(() => {
     if (achievements.length === 0) return;
     let cancelled = false;
-    fetch(`/api/trophies/hunting?gameId=${encodeURIComponent(gameId)}`)
+    const requestedGameId = gameId;
+
+    fetch(`/api/trophies/hunting?gameId=${encodeURIComponent(requestedGameId)}`)
       .then(async (res) => {
         if (!res.ok) return null;
         return (await res.json()) as {
@@ -110,7 +265,7 @@ export function TrophyHuntingSection({
         };
       })
       .then((json) => {
-        if (cancelled || !json) return;
+        if (cancelled || !json || activeGameIdRef.current !== requestedGameId) return;
         setMigrationPending(Boolean(json.migrationPending));
         const nextNotes: Record<string, HuntingNoteRow> = {};
         for (const n of json.notes ?? []) {
@@ -121,8 +276,13 @@ export function TrophyHuntingSection({
         const nextGuides: Record<string, CachedGuide> = {};
         for (const row of json.guides ?? []) {
           const achId = String(row.achievement_id ?? "");
+          const rowGameId = row.game_id ? String(row.game_id) : "";
           if (!achId) continue;
+          // Ignore any cached row that does not match the current game.
+          if (rowGameId && rowGameId !== requestedGameId) continue;
           nextGuides[achId] = {
+            achievementId: achId,
+            gameId: rowGameId || requestedGameId,
             provider: String(row.provider ?? "unavailable"),
             modelName: row.model_name ? String(row.model_name) : null,
             status: (row.status as CachedGuide["status"]) ?? "unavailable",
@@ -175,7 +335,11 @@ export function TrophyHuntingSection({
 
   const updateNote = async (
     achievementId: string,
-    patch: { huntingStage?: HuntingStage; isFlaggedTarget?: boolean; checklistCompleted?: boolean }
+    patch: {
+      huntingStage?: HuntingStage;
+      isFlaggedTarget?: boolean;
+      checklistCompleted?: boolean;
+    }
   ) => {
     const existing = notesByAch[achievementId] ?? {
       achievement_id: achievementId,
@@ -215,23 +379,66 @@ export function TrophyHuntingSection({
   const fetchGuide = async (achievementId: string, force = false) => {
     setGuideOpenId(achievementId);
     if (!force && guidesByAch[achievementId]) return;
-    setGuideLoadingId(achievementId);
+
+    const reqGameId = gameId;
+    const nextSeq = (requestSeqRef.current[achievementId] ?? 0) + 1;
+    requestSeqRef.current[achievementId] = nextSeq;
+
+    setGuideLoadingIds((prev) => ({ ...prev, [achievementId]: true }));
     try {
       const res = await fetch(`/api/guides/${encodeURIComponent(achievementId)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ force }),
+        body: JSON.stringify({ force, gameId: reqGameId }),
       });
       const json = (await res.json()) as { guide?: CachedGuide; error?: string };
+
+      // Ignore stale responses if the user switched games or issued a newer request for this achievement.
+      if (
+        activeGameIdRef.current !== reqGameId ||
+        requestSeqRef.current[achievementId] !== nextSeq
+      ) {
+        return;
+      }
+
       if (!res.ok || !json.guide) {
         onToast?.(json.error ?? "Guide unavailable right now.", "error");
         return;
       }
-      setGuidesByAch((prev) => ({ ...prev, [achievementId]: json.guide! }));
+
+      // Guard against cross-achievement or cross-game contamination.
+      if (
+        (json.guide.achievementId && json.guide.achievementId !== achievementId) ||
+        (json.guide.gameId && json.guide.gameId !== reqGameId)
+      ) {
+        onToast?.("Received a mismatched guide response. Please refresh.", "error");
+        return;
+      }
+
+      const verifiedGuide: CachedGuide = {
+        ...json.guide,
+        achievementId,
+        gameId: reqGameId,
+      };
+      setGuidesByAch((prev) => ({ ...prev, [achievementId]: verifiedGuide }));
     } catch {
-      onToast?.("Could not reach AI guide service.", "error");
+      if (
+        activeGameIdRef.current === reqGameId &&
+        requestSeqRef.current[achievementId] === nextSeq
+      ) {
+        onToast?.("Could not reach AI guide service.", "error");
+      }
     } finally {
-      setGuideLoadingId(null);
+      if (
+        activeGameIdRef.current === reqGameId &&
+        requestSeqRef.current[achievementId] === nextSeq
+      ) {
+        setGuideLoadingIds((prev) => {
+          const next = { ...prev };
+          delete next[achievementId];
+          return next;
+        });
+      }
     }
   };
 
@@ -295,7 +502,11 @@ export function TrophyHuntingSection({
             onClick={() => setShowSpoilers((s) => !s)}
             className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text)] cursor-pointer"
           >
-            {showSpoilers ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            {showSpoilers ? (
+              <Eye className="h-3.5 w-3.5" />
+            ) : (
+              <EyeOff className="h-3.5 w-3.5" />
+            )}
             {showSpoilers ? "Spoilers shown" : "Spoilers hidden"}
           </button>
           <span className="font-mono text-xs font-semibold tabular-nums text-[var(--text-muted)]">
@@ -321,11 +532,13 @@ export function TrophyHuntingSection({
             />
           </div>
           <p className="text-[11px] text-[var(--text-muted)]">
-            Unlock states reflect verified platform sync only. Hunting stages and AI guides never change unlock status.
+            Unlock states reflect verified platform sync only. Hunting stages and AI
+            guides never change unlock status.
           </p>
           {migrationPending && (
             <p className="text-[11px] text-[var(--warning)]">
-              Apply Supabase migrations 0006 &amp; 0007 to persist hunting notes and cached AI guides across devices.
+              Apply Supabase migrations 0006 &amp; 0007 to persist hunting notes and
+              cached AI guides across devices.
             </p>
           )}
         </div>
@@ -339,7 +552,11 @@ export function TrophyHuntingSection({
             </p>
           ) : (
             <>
-              <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter hunting list">
+              <div
+                className="flex flex-wrap gap-1.5"
+                role="tablist"
+                aria-label="Filter hunting list"
+              >
                 {tabs.map((tab) => (
                   <button
                     key={tab.id}
@@ -370,11 +587,14 @@ export function TrophyHuntingSection({
                     const note = notesByAch[a.id];
                     const guide = guidesByAch[a.id];
                     const isGuideOpen = guideOpenId === a.id;
-                    const isLoadingGuide = guideLoadingId === a.id;
+                    const isLoadingGuide = Boolean(guideLoadingIds[a.id]);
                     const isHiddenLocked = a.isHidden && !ua?.unlocked && !showSpoilers;
                     const stageVal: HuntingStage = note?.hunting_stage ?? "unassigned";
                     const guideSpoilersBlocked =
-                      Boolean(guide?.containsSpoilers) && !showSpoilers && !revealedSpoilerIds[a.id];
+                      Boolean(guide?.containsSpoilers) &&
+                      !showSpoilers &&
+                      !revealedSpoilerIds[a.id];
+                    const sections = guide ? extractGuideSections(guide) : null;
 
                     return (
                       <div
@@ -399,7 +619,8 @@ export function TrophyHuntingSection({
                                 <p className="text-xs font-semibold text-[var(--text)]">
                                   {a.title}
                                 </p>
-                                {(stageVal === "missable" || guide?.isMissable === true) && (
+                                {(stageVal === "missable" ||
+                                  guide?.isMissable === true) && (
                                   <span className="inline-flex items-center gap-1 rounded-full bg-[var(--warning-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--warning)]">
                                     <AlertTriangle className="h-3 w-3" /> Missable
                                   </span>
@@ -487,11 +708,11 @@ export function TrophyHuntingSection({
                         {isGuideOpen && (
                           <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs space-y-2.5">
                             {isLoadingGuide ? (
-                              <div className="flex items-center gap-2 py-2 text-[var(--text-muted)]">
+                              <div className="flex items-center gap-2 py-3 text-[var(--text-muted)]">
                                 <Loader2 className="h-4 w-4 animate-spin" />
-                                Researching unlock steps...
+                                Researching verified walkthrough steps for &ldquo;{a.title}&rdquo;...
                               </div>
-                            ) : !guide ? (
+                            ) : !guide || !sections ? (
                               <p className="text-[var(--text-muted)]">
                                 No guide loaded yet. Try again.
                               </p>
@@ -515,9 +736,15 @@ export function TrophyHuntingSection({
                               </div>
                             ) : (
                               <>
+                                {/* Header metadata bar */}
                                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2">
                                   <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-semibold capitalize text-[var(--text-secondary)]">
+                                    <span
+                                      className={cn(
+                                        "rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
+                                        confidenceBadgeClass(guide.confidence)
+                                      )}
+                                    >
                                       Confidence: {guide.confidence}
                                     </span>
                                     <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-semibold uppercase text-[var(--text-muted)]">
@@ -528,73 +755,223 @@ export function TrophyHuntingSection({
                                         {guide.difficultyRequirement}
                                       </span>
                                     )}
+                                    {guide.status === "incomplete" && (
+                                      <span className="rounded-full bg-amber-500/10 border border-amber-500/25 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                                        Incomplete info
+                                      </span>
+                                    )}
                                   </div>
                                   <button
                                     type="button"
                                     onClick={() => void fetchGuide(a.id, true)}
-                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                                    disabled={isLoadingGuide}
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer disabled:opacity-50"
                                   >
                                     <RefreshCw className="h-3 w-3" /> Refresh
                                   </button>
                                 </div>
 
+                                {/* Missable warning */}
+                                {guide.isMissable === true && (
+                                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-900 flex items-start gap-2">
+                                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                                    <span>
+                                      <strong>Missable:</strong> Complete this before the
+                                      point of no return or it may require another
+                                      playthrough.
+                                    </span>
+                                  </div>
+                                )}
+
+                                {/* Quick Overview */}
                                 {guide.summary && (
                                   <p className="text-[var(--text)] leading-relaxed">
                                     {guide.summary}
                                   </p>
                                 )}
 
-                                {guide.steps.length > 0 && (
-                                  <ol className="list-decimal space-y-1 pl-4 text-[var(--text-secondary)]">
-                                    {guide.steps.map((step, i) => (
-                                      <li key={i}>{step}</li>
-                                    ))}
-                                  </ol>
+                                {/* Compact key facts pills (Location, Post-game, Playthroughs) */}
+                                {(sections.locationLine ||
+                                  sections.postGameLine ||
+                                  sections.playthroughLine) && (
+                                  <div className="flex flex-col gap-1.5 rounded-lg bg-[var(--surface-subtle)]/70 p-2.5 text-[11px] text-[var(--text-secondary)]">
+                                    {sections.locationLine && (
+                                      <div className="flex items-start gap-1.5">
+                                        <MapPin className="h-3.5 w-3.5 shrink-0 mt-0.5 text-[var(--accent)]" />
+                                        <span>
+                                          <strong className="text-[var(--text)]">
+                                            Where:{" "}
+                                          </strong>
+                                          {sections.locationLine}
+                                        </span>
+                                      </div>
+                                    )}
+                                    {sections.postGameLine && (
+                                      <p>
+                                        <strong className="text-[var(--text)]">
+                                          Post-game:{" "}
+                                        </strong>
+                                        {sections.postGameLine}
+                                      </p>
+                                    )}
+                                    {sections.playthroughLine && (
+                                      <p>
+                                        <strong className="text-[var(--text)]">
+                                          Playthroughs:{" "}
+                                        </strong>
+                                        {sections.playthroughLine}
+                                      </p>
+                                    )}
+                                  </div>
                                 )}
 
+                                {/* Prerequisites */}
                                 {guide.prerequisites.length > 0 && (
-                                  <p className="text-[11px] text-[var(--text-secondary)]">
-                                    <strong className="text-[var(--text)]">Prerequisites: </strong>
-                                    {guide.prerequisites.join(" · ")}
-                                  </p>
+                                  <GuideSection
+                                    id={`${a.id}-prereqs`}
+                                    title={`Prerequisites (${guide.prerequisites.length})`}
+                                    icon={
+                                      <ListChecks className="h-3.5 w-3.5 text-[var(--accent)]" />
+                                    }
+                                    defaultOpen={true}
+                                  >
+                                    <ul className="list-disc space-y-1 pl-4 text-[var(--text-secondary)]">
+                                      {guide.prerequisites.map((item, idx) => (
+                                        <li key={idx}>{item}</li>
+                                      ))}
+                                    </ul>
+                                  </GuideSection>
                                 )}
 
-                                {guide.verifiedFacts.length > 0 && (
-                                  <div className="rounded-lg bg-[var(--success-soft)]/60 p-2 text-[11px] text-[var(--text)]">
-                                    <strong>Verified facts: </strong>
-                                    {guide.verifiedFacts.join(" ")}
-                                  </div>
+                                {/* Step-by-step walkthrough */}
+                                {guide.steps.length > 0 && (
+                                  <GuideSection
+                                    id={`${a.id}-steps`}
+                                    title={`Step-by-step walkthrough (${guide.steps.length})`}
+                                    icon={
+                                      <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                                    }
+                                    defaultOpen={true}
+                                  >
+                                    <ol className="list-decimal space-y-1.5 pl-4 text-[var(--text)]">
+                                      {guide.steps.map((step, i) => (
+                                        <li key={i}>{step}</li>
+                                      ))}
+                                    </ol>
+                                  </GuideSection>
                                 )}
 
-                                {guide.aiInferences.length > 0 && (
-                                  <div className="rounded-lg bg-[var(--surface-subtle)] p-2 text-[11px] text-[var(--text-secondary)]">
-                                    <strong>AI guidance / inference: </strong>
-                                    {guide.aiInferences.join(" ")}
-                                  </div>
+                                {/* Pro Tips & Strategy */}
+                                {(sections.proTips.length > 0 ||
+                                  sections.otherInferences.length > 0) && (
+                                  <GuideSection
+                                    id={`${a.id}-tips`}
+                                    title="Pro tips & strategy (AI guidance)"
+                                    icon={
+                                      <Lightbulb className="h-3.5 w-3.5 text-[var(--accent)]" />
+                                    }
+                                    defaultOpen={false}
+                                    tone="muted"
+                                  >
+                                    <ul className="list-disc space-y-1 pl-4 text-[var(--text-secondary)]">
+                                      {sections.proTips.map((tip, i) => (
+                                        <li key={`tip-${i}`}>{tip}</li>
+                                      ))}
+                                      {sections.otherInferences.map((inf, i) => (
+                                        <li key={`inf-${i}`}>{inf}</li>
+                                      ))}
+                                    </ul>
+                                  </GuideSection>
                                 )}
 
+                                {/* Common Mistakes */}
+                                {sections.commonMistakes.length > 0 && (
+                                  <GuideSection
+                                    id={`${a.id}-mistakes`}
+                                    title={`Common mistakes to avoid (${sections.commonMistakes.length})`}
+                                    icon={
+                                      <AlertTriangle className="h-3.5 w-3.5 text-amber-700" />
+                                    }
+                                    defaultOpen={false}
+                                    tone="warning"
+                                  >
+                                    <ul className="list-disc space-y-1 pl-4 text-amber-900">
+                                      {sections.commonMistakes.map((mistake, i) => (
+                                        <li key={i}>{mistake}</li>
+                                      ))}
+                                    </ul>
+                                  </GuideSection>
+                                )}
+
+                                {/* Verified Facts */}
+                                {sections.verifiedFacts.length > 0 && (
+                                  <GuideSection
+                                    id={`${a.id}-facts`}
+                                    title={`Verified facts (${sections.verifiedFacts.length})`}
+                                    icon={
+                                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
+                                    }
+                                    defaultOpen={false}
+                                    tone="success"
+                                  >
+                                    <ul className="list-disc space-y-1 pl-4 text-[var(--text)]">
+                                      {sections.verifiedFacts.map((fact, i) => (
+                                        <li key={i}>{fact}</li>
+                                      ))}
+                                    </ul>
+                                  </GuideSection>
+                                )}
+
+                                {/* Sources & References */}
                                 {guide.sources.length > 0 && (
-                                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                                    <span className="text-[10px] font-semibold text-[var(--text-muted)]">
-                                      Sources:
-                                    </span>
-                                    {guide.sources.map((src) => (
-                                      <a
-                                        key={src.url}
-                                        href={src.url}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent)] hover:underline"
-                                      >
-                                        {src.domain}
-                                        <ExternalLink className="h-3 w-3" />
-                                      </a>
-                                    ))}
+                                  <div className="space-y-1.5 pt-1 border-t border-[var(--border)]">
+                                    {sections.groundedSources.length > 0 && (
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="text-[10px] font-semibold text-[var(--text)]">
+                                          Sources used:
+                                        </span>
+                                        {sections.groundedSources.map((src) => (
+                                          <a
+                                            key={src.url}
+                                            href={src.url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:underline"
+                                          >
+                                            {src.domain}
+                                            <ExternalLink className="h-3 w-3" />
+                                          </a>
+                                        ))}
+                                      </div>
+                                    )}
+                                    {sections.searchSources.length > 0 && (
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="text-[10px] font-semibold text-[var(--text-muted)]">
+                                          {sections.groundedSources.length > 0
+                                            ? "Verify on:"
+                                            : "Search references (no live page read):"}
+                                        </span>
+                                        {sections.searchSources.map((src) => (
+                                          <a
+                                            key={src.url}
+                                            href={src.url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent)] hover:underline"
+                                          >
+                                            {src.domain}
+                                            <ExternalLink className="h-3 w-3" />
+                                          </a>
+                                        ))}
+                                      </div>
+                                    )}
                                   </div>
                                 )}
 
                                 <p className="text-[10px] text-[var(--text-muted)] tabular-nums">
-                                  Retrieved {formatShortDate(guide.retrievedAt)} · Does not alter unlock status.
+                                  Retrieved {formatShortDate(guide.retrievedAt)}
+                                  {guide.modelName ? ` · ${guide.modelName}` : ""} ·
+                                  Does not alter unlock status.
                                 </p>
                               </>
                             )}
