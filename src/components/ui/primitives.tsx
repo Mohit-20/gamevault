@@ -454,7 +454,7 @@ export function Modal({
         const last = focusable[focusable.length - 1];
         if (!first || !last){
           e.preventDefault();
-          dailogRef.current?focus();
+          dailogRef.current?.focus();
           return;
         }
         if (e.shiftKey && document.activeElement === first) {
