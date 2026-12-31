@@ -452,7 +452,7 @@ export function Modal({
         }
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
-        if (!first || !last){
+        if (!first || !last) {
           e.preventDefault();
           dialogRef.current?.focus();
           return;

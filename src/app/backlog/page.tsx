@@ -36,6 +36,28 @@ const PRIORITY_LABELS: Record<number, { label: string; cls: string }> = {
 export default function BacklogPage() {
   const { data, loading, refresh, toast } = useGameVault();
   const [activeTab, setActiveTab] = React.useState<GameStatus>("backlog");
+  const [monthlyGoal, setMonthlyGoal] = React.useState(2);
+
+  React.useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("gamevault-monthly-goal");
+      if (saved) {
+        const parsed = Number(saved);
+        if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 20) setMonthlyGoal(parsed);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const saveMonthlyGoal = (next: number) => {
+    setMonthlyGoal(next);
+    try {
+      window.localStorage.setItem("gamevault-monthly-goal", String(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   if (loading || !data) {
     return (
@@ -70,18 +92,50 @@ export default function BacklogPage() {
 
   const updateRecord = async (
     id: string,
-    patch: { status?: GameStatus; priority?: number }
+    patch: { status?: GameStatus; priority?: number; targetMonth?: string | null }
   ) => {
-    const res = await fetch(`/api/library/${id}`, {
+    const res = await fetch("/api/backlog", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
+      body: JSON.stringify({ userGameId: id, ...patch }),
     });
     if (res.ok) {
-      toast("Updated.", "success");
+      toast("Backlog updated.", "success");
       await refresh();
+    } else {
+      toast("Could not update backlog item.", "error");
     }
   };
+
+  // Activity-based recommendations from real library genres & priority
+  const completedGenreCounts = new Map<string, number>();
+  for (const ug of data.userGames) {
+    if (ug.status === "completed" || ug.status === "playing") {
+      const g = gameById.get(ug.gameId);
+      for (const genre of g?.genres ?? []) {
+        completedGenreCounts.set(genre, (completedGenreCounts.get(genre) ?? 0) + 1);
+      }
+    }
+  }
+  const recommendations = data.userGames
+    .filter((ug) => ug.status === "backlog")
+    .map((ug) => {
+      const g = gameById.get(ug.gameId);
+      const genreScore = (g?.genres ?? []).reduce(
+        (sum, genre) => sum + (completedGenreCounts.get(genre) ?? 0),
+        0
+      );
+      const priorityScore = (6 - ug.priority) * 3;
+      const hoursBonus = g?.estimatedHours && g.estimatedHours <= 25 ? 2 : 0;
+      return { ug, game: g, score: genreScore + priorityScore + hoursBonus };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3);
+
+  const nowMonthKey = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}`;
+  const completedThisMonth = data.userGames.filter(
+    (ug) => ug.status === "completed" && ug.completedAt?.startsWith(nowMonthKey)
+  ).length;
 
   return (
     <div className="space-y-6">
@@ -90,6 +144,69 @@ export default function BacklogPage() {
         title="Backlog & Wishlist"
         description="Organize what to play next, track priorities, estimated completion hours, and wishlist targets across PS5 and Xbox."
       />
+
+      {/* Monthly Completion Goal & Recommended Next */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <Card className="p-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-[var(--text-secondary)]">
+              Monthly completion goal
+            </span>
+            <Select
+              aria-label="Monthly completion goal"
+              value={String(monthlyGoal)}
+              onChange={(e) => saveMonthlyGoal(Number(e.target.value))}
+              className="h-8 min-w-[90px] text-xs"
+            >
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <option key={n} value={String(n)}>
+                  {n} / mo
+                </option>
+              ))}
+            </Select>
+          </div>
+          <p className="font-mono text-2xl font-bold tabular-nums text-[var(--text)]">
+            {completedThisMonth} / {monthlyGoal}
+          </p>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+            <div
+              className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
+              style={{ width: `${Math.min(100, Math.round((completedThisMonth / Math.max(1, monthlyGoal)) * 100))}%` }}
+            />
+          </div>
+          <p className="text-[11px] text-[var(--text-muted)]">
+            Goal preference is saved locally on this device.
+          </p>
+        </Card>
+
+        <Card className="lg:col-span-2 p-4 space-y-2.5">
+          <p className="text-xs font-semibold text-[var(--text-secondary)]">
+            Recommended next (based on your priority &amp; played genres)
+          </p>
+          {recommendations.length === 0 ? (
+            <p className="text-xs text-[var(--text-muted)] py-2">
+              Add games to your backlog to see tailored picks here.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {recommendations.map(({ ug, game }) => (
+                <Link
+                  key={ug.id}
+                  href={`/library/${ug.gameId}`}
+                  className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/50 p-3 hover:bg-[var(--surface-hover)] transition-colors"
+                >
+                  <p className="truncate text-xs font-bold text-[var(--text)]">
+                    {game?.title ?? "Untitled"}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[var(--text-muted)] tabular-nums">
+                    P{ug.priority} · {game?.estimatedHours ? `~${game.estimatedHours}h` : "Length unknown"}
+                  </p>
+                </Link>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
 
       {/* Status Tabs */}
       <div className="flex flex-wrap gap-2">

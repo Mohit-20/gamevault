@@ -346,6 +346,39 @@ export default function SocialPage() {
               </div>
             ))}
           </div>
+          <div className="overflow-x-auto rounded-xl border border-[var(--border)]">
+            <table className="w-full min-w-[420px] text-left text-xs">
+              <thead className="bg-[var(--surface-subtle)] text-[var(--text-muted)]">
+                <tr>
+                  <th className="px-3 py-2 font-semibold">Platform Metric</th>
+                  <th className="px-3 py-2 font-semibold">You</th>
+                  <th className="px-3 py-2 font-semibold">@{compareFriend.username}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border)] font-mono tabular-nums">
+                <tr>
+                  <td className="px-3 py-2 font-sans text-[var(--text-secondary)]">PS Trophies (P / G / S / B)</td>
+                  <td className="px-3 py-2">{data.summary.psTrophies.platinum} / {data.summary.psTrophies.gold} / {data.summary.psTrophies.silver} / {data.summary.psTrophies.bronze}</td>
+                  <td className="px-3 py-2">{compareFriend.stats.psTrophies.platinum} / {compareFriend.stats.psTrophies.gold} / {compareFriend.stats.psTrophies.silver} / {compareFriend.stats.psTrophies.bronze}</td>
+                </tr>
+                <tr>
+                  <td className="px-3 py-2 font-sans text-[var(--text-secondary)]">Xbox Gamerscore</td>
+                  <td className="px-3 py-2">{data.summary.xboxStats.gamerscoreEarned.toLocaleString()}G</td>
+                  <td className="px-3 py-2">{compareFriend.stats.xboxGamerscore.toLocaleString()}G</td>
+                </tr>
+                <tr>
+                  <td className="px-3 py-2 font-sans text-[var(--text-secondary)]">Total Playtime</td>
+                  <td className="px-3 py-2">{formatHours(data.summary.totalPlaytimeMinutes)}</td>
+                  <td className="px-3 py-2">{formatHours(compareFriend.stats.totalPlaytimeMinutes)}</td>
+                </tr>
+                <tr>
+                  <td className="px-3 py-2 font-sans text-[var(--text-secondary)]">Monthly Playtime (Friend 30d)</td>
+                  <td className="px-3 py-2">{formatHours(data.leaderboard.find((e) => e.isCurrentUser)?.playtimeMinutes ?? 0)}</td>
+                  <td className="px-3 py-2">{formatHours(compareFriend.stats.monthlyMinutes)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </Card>
       )}
     </div>

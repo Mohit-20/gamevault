@@ -3,7 +3,6 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -127,7 +126,7 @@ export default function DashboardPage() {
   ];
 
   return (
-    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .4 }} className="gv-dashboard">
+    <div className="gv-dashboard">
       <section className="gv-dashboard-hero" aria-labelledby="dashboard-heading">
         <div
           className="gv-dashboard-hero-art"
@@ -376,6 +375,6 @@ export default function DashboardPage() {
         <Card className="gv-achievements-card flex h-full flex-col"><div className="flex items-center justify-between mb-4"><div><span className="gv-section-kicker">RECENT WINS</span><h2>Achievements & trophies</h2></div><Link href="/achievements" className="gv-text-link">View all <ArrowUpRight className="h-3.5 w-3.5" /></Link></div><div className="space-y-2.5">{summary.recentAchievements.slice(0, 4).map((achievement) => <Link key={achievement.id} href={`/library/${achievement.gameId}`} className="gv-achievement-row"><span className="gv-achievement-icon">{achievement.platformSlug === "psn" ? <Trophy className="h-4 w-4" /> : <Award className="h-4 w-4" />}</span><span className="min-w-0 flex-1"><strong>{achievement.title}</strong><small>{achievement.gameTitle} · {formatRelativeDate(achievement.unlockedAt)}</small></span><span className="shrink-0">{achievement.platformSlug === "psn" && achievement.trophyTier ? <TrophyTierBadge tier={achievement.trophyTier} /> : <b className="gv-gamerscore">{achievement.gamerscore}G</b>}</span></Link>)}{summary.recentAchievements.length === 0 && <p className="py-8 text-center text-sm text-[var(--text-muted)]">Your next achievement is waiting.</p>}</div></Card>
         <Card className="gv-data-card flex h-full flex-col"><div className="flex items-center justify-between mb-4"><div><span className="gv-section-kicker">DATA INTEGRITY</span><h2>Where your playtime comes from</h2></div><Link href="/analytics" className="gv-text-link">Details <ArrowUpRight className="h-3.5 w-3.5" /></Link></div><div className="gv-source-list">{([{ label: "Platform sync", value: summary.sourceTotals.platform_sync, color: "#7652df" }, { label: "Session tracker", value: summary.sourceTotals.session_tracker, color: "#36a66a" }, { label: "Manual entries", value: summary.sourceTotals.manual, color: "#e3a53d" }, { label: "Imported", value: summary.sourceTotals.imported, color: "#7c8da8" }] as const).map((source) => <div key={source.label} className="gv-source-row"><span className="gv-source-dot" style={{ background: source.color }} /><span>{source.label}</span><strong>{formatHours(source.value)}</strong></div>)}</div><div className="gv-source-total"><span>Total attributed playtime</span><strong>{formatHours(sourceTotal)}</strong></div><Link href="/wrapped" className="gv-wrapped-link mt-auto"><Sparkles className="h-4 w-4" /><span><strong>Your gaming story, in one place</strong><small>Explore your yearly Gaming Wrapped</small></span><ArrowUpRight className="h-4 w-4 ml-auto" /></Link></Card>
       </section>
-    </motion.div>
+    </div>
   );
 }

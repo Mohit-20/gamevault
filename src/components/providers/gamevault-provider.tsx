@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useGameVaultRealtime } from "@/lib/supabase/realtime";
 import type {
   Achievement,
   ActiveSessionDraft,
@@ -200,6 +201,14 @@ export function GameVaultProvider({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useGameVaultRealtime(
+    data?.profile.id,
+    data?.meta.mode === "supabase",
+    () => {
+      void refresh();
+    }
+  );
 
   // Restore active session from localStorage so browser refreshes never lose it
   React.useEffect(() => {

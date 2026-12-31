@@ -35,6 +35,7 @@ import {
   formatShortDate,
   getUserGamePlaytimeBreakdown,
 } from "@/lib/utils";
+import { TrophyHuntingSection } from "@/components/trophies/trophy-hunting-section";
 import type { Game, GameStatus } from "@/types/gamevault";
 
 export default function GameDetailPage() {
@@ -461,66 +462,12 @@ export default function GameDetailPage() {
 
       {/* Achievements / Trophies & Session History */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <Card className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold flex items-center gap-2">
-              {psAchievements.length > 0 ? (
-                <Trophy className="h-4 w-4 text-[#0052CC]" />
-              ) : (
-                <Award className="h-4 w-4 text-[#107C41]" />
-              )}
-              Trophies & Achievements
-            </h2>
-            <span className="text-xs text-[var(--text-muted)]">
-              {gameAchievements.length} tracked
-            </span>
-          </div>
-          {gameAchievements.length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)] py-6 text-center">
-              No achievements synced yet for this title.
-            </p>
-          ) : (
-            <div className="space-y-2.5">
-              {[...psAchievements, ...xboxAchievements].map((a) => {
-                const ua = uaByAch.get(a.id);
-                return (
-                  <div
-                    key={a.id}
-                    className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/40 p-3"
-                  >
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      {ua?.unlocked ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-                      ) : (
-                        <Circle className="h-4 w-4 text-[var(--text-muted)] shrink-0 mt-0.5" />
-                      )}
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold">{a.title}</p>
-                        <p className="text-[11px] text-[var(--text-secondary)]">
-                          {a.description}
-                        </p>
-                        {ua?.unlockedAt && (
-                          <p className="text-[10px] text-[var(--text-muted)] mt-1">
-                            Unlocked {formatRelativeDate(ua.unlockedAt)}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                    <div className="shrink-0">
-                      {a.platformSlug === "psn" && a.trophyTier ? (
-                        <TrophyTierBadge tier={a.trophyTier} />
-                      ) : (
-                        <span className="rounded-full border border-[#107C41]/25 bg-[#107C41]/10 px-2 py-0.5 text-[11px] font-semibold text-[#0C6635] dark:text-[#6EE7A0]">
-                          {a.gamerscore}G
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </Card>
+        <TrophyHuntingSection
+          gameId={entry.game.id}
+          achievements={[...psAchievements, ...xboxAchievements]}
+          userAchievements={data.userAchievements}
+          onToast={toast}
+        />
 
         <Card className="space-y-4">
           <div className="flex items-center justify-between">

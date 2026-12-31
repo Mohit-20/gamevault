@@ -757,3 +757,46 @@ npm test
 ### Validation Limits
 - `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` were **not executed** because `node_modules` is not present in the provided archive.
 - Visual/screen-reader QA across desktop, tablet, and mobile viewports remains pending in a live Next.js environment.
+
+---
+
+## Part F — Session 10 — Master Roadmap Implementation (Phases 1–7)
+
+**Status:** `FIXED — TESTING PENDING`
+**Runtime verification:** `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` were **not executed** because `node_modules` is absent in this sandbox archive. Static brace/paren and file-integrity checks passed across all 20 created/modified files.
+
+### Phase 1 — Stabilisation & Safety Hygiene
+- Deleted unused backup file `src/lib/integrations/psn-backup.bak`.
+- Added `assertOpenXblUrl()` (restricting requests strictly to `https://xbl.io/api/v2/...`) and `AbortSignal.timeout(15000)` to `src/lib/integrations/xbox.ts`.
+- Added `src/lib/supabase/realtime.ts` (`useGameVaultRealtime`) and wired it into `src/components/providers/gamevault-provider.tsx` for live `notifications` and `sync_jobs` updates in Supabase mode (no-ops in Local Demo Mode).
+- Kept `src/proxy.ts`, `src/app/error.tsx`, and `fetchAllPages()` intact.
+
+### Phase 2 — Trophy Hunting (`/library/[id]`)
+- Added `supabase/migrations/0006_trophy_hunting.sql` (`public.trophy_hunting_notes` with owner-only RLS, strictly decoupled from `public.user_achievements`).
+- Added `src/app/api/trophies/hunting/route.ts` (`GET` + `PATCH`; never mutates `user_achievements`).
+- Added `src/components/trophies/trophy-hunting-section.tsx` with collapsible header, completion progress bar, filter tabs (`All`, `Locked`, `Unlocked`, `Targets`, `Missable`, `Collectible`, `Difficulty`, `Multiplayer`, `Post-Game`), spoiler toggle, and hunting-stage controls.
+- Replaced raw trophy/achievement card in `src/app/library/[id]/page.tsx` with `TrophyHuntingSection`.
+
+### Phase 3 — AI Guide Engine (Provider-Independent)
+- Added `supabase/migrations/0007_achievement_guides.sql` (`public.achievement_guides` cache with source attribution, confidence, spoiler flags, verified vs. inferred arrays, and 14-day TTL; authenticated read-only RLS, server writes via service role).
+- Added `src/lib/ai/` (`types.ts`, `providers/gemini.ts`, `providers/groq.ts`, `research.ts`, `engine.ts`) with Zod output validation, safe domain-allowlisted search references (`psnprofiles.com`, `truetrophies.com`, `trueachievements.com`), server-side API keys, and graceful `unavailable` fallback when keys are unset or rate limits hit.
+- Added `src/app/api/guides/[achievementId]/route.ts` (`GET` cache check, `POST` generate/refresh with per-user rate limit of 12 req/min).
+- Documented `AI_GUIDE_PROVIDER`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GROQ_API_KEY`, and `GROQ_MODEL` in `.env.example`.
+
+### Phase 4 — Gaming Wrapped
+- Updated `src/app/wrapped/page.tsx` with Yearly / Monthly toggle, verified consecutive-day streak computation from `playSessions` and `playtimeSnapshots`, and an explicit incomplete/estimated data warning on exported PNG cards.
+
+### Phase 5 — Smart Backlog Manager
+- Added `src/app/api/backlog/route.ts` wired to existing `public.backlog` (priority, `target_month`, `notes`, `sort_order`, `estimated_hours`) with Local Demo Mode fallback.
+- Updated `src/app/backlog/page.tsx` to use `/api/backlog`, added a local Monthly Completion Goal tracker, and added a **Recommended next** panel derived from actual library genres, priority, and estimated length.
+
+### Phase 6 — Gaming Activity Intelligence
+- Added a **Platform Comparison** card to `src/app/analytics/page.tsx` alongside existing canonical `buildDailyActivityItems()` charts, heatmap, and Data Source Provenance breakdown.
+
+### Phase 7 — Friends & Social Analytics
+- Added a platform-specific Head-to-Head comparison table to `src/app/social/page.tsx` keeping PlayStation trophy tiers (`P / G / S / B`) separate from Xbox Gamerscore and aligning monthly playtime periods.
+
+### Manual Actions Required After Deployment
+1. Run `npm install && npm run typecheck && npm test && npm run build`.
+2. Apply Supabase migrations in order: re-run hardened `0003_friends_supabase_api.sql` (if pending), then run `0006_trophy_hunting.sql` and `0007_achievement_guides.sql`.
+3. Optionally set `GEMINI_API_KEY` or `GROQ_API_KEY` (and `AI_GUIDE_PROVIDER`) in Vercel env vars for AI guides.

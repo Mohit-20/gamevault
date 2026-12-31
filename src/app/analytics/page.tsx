@@ -376,6 +376,43 @@ export default function AnalyticsPage() {
         )}
       </Card>
 
+      {/* Platform Comparison */}
+      <Card>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-bold">Platform Comparison</h2>
+          <span className="text-xs text-[var(--text-muted)]">
+            Trophies &amp; Gamerscore remain separate systems
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          {data.summary.platformBreakdown.map((plat) => {
+            const pct =
+              data.summary.totalPlaytimeMinutes > 0
+                ? Math.round((plat.minutes / data.summary.totalPlaytimeMinutes) * 100)
+                : 0;
+            return (
+              <div
+                key={plat.slug}
+                className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)]/50 p-4 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--text)]">{plat.name}</span>
+                  <span className="font-mono text-xs font-bold tabular-nums text-[var(--text-secondary)]">
+                    {formatHours(plat.minutes)} ({pct}%)
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface)]">
+                  <div
+                    className="h-full rounded-full"
+                    style={{ width: `${pct}%`, backgroundColor: plat.color }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
       {/* Data Source Breakdown */}
       <Card>
         <h2 className="text-base font-bold mb-3">Data Source Provenance</h2>

@@ -192,9 +192,11 @@ export async function syncXboxTitlesViaOpenXbl(
   };
 
   const requestJson = async (url: string): Promise<Record<string, unknown>> => {
-    const response = await fetch(url, {
+    const safeUrl = assertOpenXblUrl(url);
+    const response = await fetch(safeUrl, {
       headers: { ...OPENXBL_HEADERS, "X-Authorization": apiKey },
       cache: "no-store",
+      signal: AbortSignal.timeout(15000),
     });
     if (response.status === 401 || response.status === 403) {
       throw new Error("OpenXBL API key was rejected. Please verify your key.");
@@ -360,13 +362,23 @@ function unwrapOpenXblContent(value: unknown): unknown {
   return content ?? value;
 }
 
+function assertOpenXblUrl(rawUrl: string): string {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== "https:" || parsed.hostname !== "xbl.io" || !parsed.pathname.startsWith("/api/v2/")) {
+    throw new Error("Blocked unexpected OpenXBL endpoint URL.");
+  }
+  return parsed.toString();
+}
+
 async function openXblRequestJson(
   url: string,
   apiKey: string
 ): Promise<Record<string, unknown>> {
-  const response = await fetch(url, {
+  const safeUrl = assertOpenXblUrl(url);
+  const response = await fetch(safeUrl, {
     headers: { ...OPENXBL_HEADERS, "X-Authorization": apiKey },
     cache: "no-store",
+    signal: AbortSignal.timeout(15000),
   });
   if (response.status === 401 || response.status === 403) {
     throw new Error("OpenXBL API key was rejected. Please verify your key.");

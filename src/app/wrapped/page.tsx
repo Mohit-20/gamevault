@@ -7,9 +7,32 @@ import { useGameVault } from "@/components/providers/gamevault-provider";
 import { Button, Card, CoverArt, PageHeader, Skeleton } from "@/components/ui/primitives";
 import { formatMinutes } from "@/lib/utils";
 
+function computeLongestStreakDays(dates: string[]): number {
+  const unique = Array.from(new Set(dates)).sort();
+  if (unique.length === 0) return 0;
+  let longest = 1;
+  let current = 1;
+  for (let i = 1; i < unique.length; i++) {
+    const prevStr = unique[i - 1];
+    const currStr = unique[i];
+    if (!prevStr || !currStr) continue;
+    const prev = new Date(`${prevStr}T00:00:00Z`).getTime();
+    const curr = new Date(`${currStr}T00:00:00Z`).getTime();
+    const diffDays = Math.round((curr - prev) / 86_400_000);
+    if (diffDays === 1) {
+      current += 1;
+      if (current > longest) longest = current;
+    } else if (diffDays > 1) {
+      current = 1;
+    }
+  }
+  return longest;
+}
+
 export default function WrappedPage() {
   const { data, loading, toast } = useGameVault();
   const [step, setStep] = React.useState(0);
+  const [periodMode, setPeriodMode] = React.useState<"year" | "month">("year");
 
   if (loading || !data) {
     return (
@@ -21,8 +44,44 @@ export default function WrappedPage() {
   }
 
   const w = data.wrapped;
+  const activeDates = [
+    ...data.playSessions.filter((s) => s.durationSeconds > 0).map((s) => s.startedAt.slice(0, 10)),
+    ...data.playtimeSnapshots.filter((s) => s.deltaMinutes > 0).map((s) => s.snapshotDate),
+  ];
+  const longestStreak = computeLongestStreakDays(activeDates);
 
-  const slides = [
+  const now = new Date();
+  const currentMonthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const currentMonthLabel = now.toLocaleString("en-US", { month: "long", year: "numeric" });
+  const monthSessions = data.playSessions.filter((s) => s.startedAt.startsWith(currentMonthPrefix));
+  const monthMinutes = monthSessions.reduce((sum, s) => sum + Math.round(s.durationSeconds / 60), 0);
+  const monthTrophies = data.userAchievements.filter((ua) => ua.unlocked && ua.unlockedAt?.startsWith(currentMonthPrefix));
+
+  const slides = periodMode === "month" ? [
+    {
+      eyebrow: `${currentMonthLabel.toUpperCase()} WRAPPED`,
+      bg: "from-[#1D3557] to-[#0F1E33]",
+      title: `${(monthMinutes / 60).toFixed(1)} hours tracked`,
+      subtitle: `${monthSessions.length} tracked session${monthSessions.length === 1 ? "" : "s"} logged in ${currentMonthLabel}. Reflects verified session timestamps only.`,
+      accent: "#93C5FD",
+    },
+    {
+      eyebrow: "MONTHLY UNLOCKS",
+      bg: "from-[#1F2433] to-[#11131C]",
+      title: `${monthTrophies.length} unlocked`,
+      subtitle: "Verified platform unlock timestamps recorded this month across PlayStation and Xbox.",
+      accent: "#C4B5FD",
+    },
+    {
+      eyebrow: "VERIFIED STREAK",
+      bg: "from-[#1E2E2B] to-[#0D1614]",
+      title: longestStreak > 0 ? `${longestStreak}-day streak` : "No streak yet",
+      subtitle: longestStreak > 0
+        ? "Longest consecutive run of days with recorded sessions or snapshot deltas."
+        : "Track daily sessions to build your verified gaming streak.",
+      accent: "#99F6E4",
+    },
+  ] : [
     {
       eyebrow: `${w.year} GAMING WRAPPED`,
       bg: "from-[#1D3557] to-[#0F1E33]",
@@ -77,7 +136,7 @@ export default function WrappedPage() {
     },
   ];
 
-  const current = slides[step]!;
+  const current = slides[Math.min(step, slides.length - 1)] ?? slides[0]!;
 
   const exportCardPng = () => {
     const canvas = document.createElement("canvas");
@@ -127,6 +186,13 @@ export default function WrappedPage() {
 
     ctx.fillStyle = "rgba(255,255,255,0.5)";
     ctx.font = "600 22px system-ui, sans-serif";
+    if (w.hasEstimatedData) {
+      ctx.fillStyle = "rgba(255,210,120,0.85)";
+      ctx.font = "500 20px system-ui, sans-serif";
+      ctx.fillText("Includes manual/imported or incomplete platform playtime.", 96, 1208);
+    }
+    ctx.fillStyle = "rgba(255,255,255,0.5)";
+    ctx.font = "600 22px system-ui, sans-serif";
     ctx.fillText("Track. Play. Complete. Compete.", 96, 1245);
 
     const link = document.createElement("a");
@@ -143,10 +209,28 @@ export default function WrappedPage() {
         title={`${w.year} Gaming Wrapped`}
         description="Your year in review across PlayStation and Xbox. Download a clean summary card as a shareable PNG."
         actions={
-          <Button onClick={exportCardPng}>
-            <Download className="h-4 w-4" />
-            Export PNG card
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="gv-segmented" role="group" aria-label="Wrapped period">
+              <button
+                type="button"
+                className={periodMode === "year" ? "active" : ""}
+                onClick={() => { setPeriodMode("year"); setStep(0); }}
+              >
+                Yearly
+              </button>
+              <button
+                type="button"
+                className={periodMode === "month" ? "active" : ""}
+                onClick={() => { setPeriodMode("month"); setStep(0); }}
+              >
+                Monthly
+              </button>
+            </div>
+            <Button onClick={exportCardPng}>
+              <Download className="h-4 w-4" />
+              Export PNG card
+            </Button>
+          </div>
         }
       />
 
