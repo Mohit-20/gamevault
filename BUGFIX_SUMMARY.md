@@ -870,3 +870,31 @@ Moved AI provider configuration to per-user encrypted credentials persisted in S
 ### Verification Limitations
 - `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` could **not** be executed because `node_modules` is not installed in this sandbox.
 - Live Gemini search-grounding tests with multiple achievements from the same game must be run in the deployed/local environment.
+
+
+---
+
+## Session 13 — Live Web Research & Webpage Content Retrieval Pipeline
+
+**Date:** 2026-12-31
+**Status:** `FIXED — TESTING PENDING`
+
+### Root Cause
+The UI displayed `"Search references (no live page read)"` because `src/lib/ai/research.ts` only generated static search URLs (`psnprofiles.com/search/guides?q=...`, `trueachievements.com/searchresults.aspx?search=...`) marked `sourceKind: "search"`. Neither `research.ts` nor `engine.ts` performed server-side HTTP fetching, HTML parsing, content extraction, or separate source caching — `engine.ts` passed `sourceNotes: []` into the prompt.
+
+### Changes Made
+- `src/lib/ai/types.ts`: Added `GuideSourceStatus` (`"discovered" | "retrieved" | "extracted" | "verified" | "inaccessible"`), `ExtractedSourceDocument`, and optional `researchNote`, `retrievalStatus`, `statusReason`, `retrievedAt`, `excerptLength` fields.
+- `src/lib/ai/web-research.ts` (created — zero new dependencies):
+  - **Discovery (`discoverGuideUrls`):** Searches DuckDuckGo public HTML endpoint for exact game + achievement title + trophy/achievement guide terms, decodes redirects, and ranks results by authoritative domain priority (official docs → PSNProfiles/TrueTrophies/TrueAchievements → PowerPyx/IGN/Polygon/Eurogamer/etc.).
+  - **SSRF & security (`isSafePublicFetchUrl`):** Public `https:` only; blocks localhost, loopback, RFC1918, link-local, `.local`/`.internal`, raw IPv4 literals, and auth/paywall/admin paths.
+  - **Safe fetch (`fetchPublicPageSafely`):** Honors per-host `robots.txt` (`Disallow`), validates redirects manually (max 3 hops, SSRF-checked per hop), enforces `8s` per-page timeout (`16s` total budget), checks `text/html` content type, and caps response body at `750KB` via streaming reader.
+  - **HTML extraction (`extractReadableWalkthrough`):** Strips scripts, styles, nav, header, footer, aside, ads, cookie/consent banners, and boilerplate; prefers `<article>` / `<main>`; preserves headings and lists; detects JS-rendered shells (`<180` readable chars); windows excerpts around the exact achievement title (max `2,200` chars per source, up to 3 extracted sources).
+  - **Separate research cache:** Bounded in-memory cache keyed by `gameId::achievementId::normalizedUrl` with 24-hour TTL (bypassed when `force=true`).
+- `src/lib/ai/research.ts`: Updated `computeVerifiedConfidence()` so `HIGH` requires `>= 2` distinct **extracted/verified** domains, `MEDIUM` requires `1` extracted/verified domain, and `LOW` is always returned when zero webpages were successfully read.
+- `src/lib/ai/engine.ts`: Runs `runLiveWalkthroughResearch()` **before** calling Gemini or Groq, injects extracted webpage content into `=== RETRIEVED WEBPAGE CONTENT ===`, promotes extracted sources to `"verified"`, disables redundant Gemini search grounding when live pages were already extracted (keeping it as backup when 0 pages were extracted), and sets exact `researchNote` when no webpage could be retrieved.
+- `src/app/api/guides/[achievementId]/route.ts`: Passes `forceRefresh: force` to bypass the extracted-page cache on Refresh; raised `maxDuration` to `45`.
+- `src/components/trophies/trophy-hunting-section.tsx`: Displays honest per-source status badges (`verified`, `extracted`, `retrieved`, `discovered`, `inaccessible` with `statusReason`), groups **Sources read** separately from **Other discovered / inaccessible links**, and displays `"No webpage content could be retrieved. Guide generated using available information only."` only when zero webpages were actually read.
+
+### Verification Limitations
+- `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` could **not** be executed because `node_modules` is not installed in this sandbox.
+- Live outbound HTTP retrieval tests against third-party gaming sites must be run from the deployed/local environment.

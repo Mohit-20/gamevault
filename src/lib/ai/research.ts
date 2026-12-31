@@ -111,27 +111,36 @@ export function rankAndFilterGroundedSources(
  */
 export function computeVerifiedConfidence(
   modelConfidence: GuideConfidence,
-  groundedSources: GuideSource[],
+  sources: GuideSource[],
   status: GuideStatus
 ): GuideConfidence {
   if (status === "unavailable" || status === "incomplete") {
     return "low";
   }
 
-  const distinctDomains = new Set(
-    groundedSources
-      .filter((s) => s.sourceKind === "grounded")
+  // Only count sources whose webpage content was actually retrieved & extracted
+  // (or verified via live grounding). Never boost confidence from bare search URLs.
+  const distinctExtractedDomains = new Set(
+    sources
+      .filter(
+        (s) =>
+          s.retrievalStatus === "extracted" ||
+          s.retrievalStatus === "verified" ||
+          (s.sourceKind === "grounded" &&
+            s.retrievalStatus !== "inaccessible" &&
+            s.retrievalStatus !== "discovered")
+      )
       .map((s) => s.domain.toLowerCase())
   );
 
-  if (distinctDomains.size >= 2) {
+  if (distinctExtractedDomains.size >= 2) {
     return modelConfidence === "low" ? "medium" : "high";
   }
-  if (distinctDomains.size === 1) {
+  if (distinctExtractedDomains.size === 1) {
     return modelConfidence === "low" ? "low" : "medium";
   }
-  // Without live grounded sources, never claim HIGH confidence from parametric memory alone.
-  return modelConfidence === "high" ? "medium" : modelConfidence;
+  // Without any successfully retrieved webpage content, confidence MUST stay LOW.
+  return "low";
 }
 
 /**

@@ -42,11 +42,35 @@ export type GuideConfidence = "high" | "medium" | "low";
 
 export type GuideStatus = "available" | "incomplete" | "unavailable";
 
+export type GuideSourceStatus =
+  | "discovered"
+  | "retrieved"
+  | "extracted"
+  | "verified"
+  | "inaccessible";
+
 export interface GuideSource {
   title: string;
   url: string;
   domain: string;
   sourceKind?: "grounded" | "search";
+  retrievalStatus?: GuideSourceStatus;
+  statusReason?: string;
+  retrievedAt?: string;
+  excerptLength?: number;
+}
+
+export interface ExtractedSourceDocument {
+  gameId: string;
+  achievementId: string;
+  url: string;
+  domain: string;
+  title: string;
+  excerpt: string;
+  retrievalStatus: GuideSourceStatus;
+  statusReason?: string;
+  retrievedAt: string;
+  expiresAt: string;
 }
 
 export interface GuideGenerationInput {
@@ -93,6 +117,7 @@ export interface AiGuideResult {
   postGameAvailable?: boolean | null;
   multiplePlaythroughsRequired?: boolean | null;
   estimatedDifficulty?: string | null;
+  researchNote?: string | null;
 }
 
 export interface AiProviderGenerateResult {

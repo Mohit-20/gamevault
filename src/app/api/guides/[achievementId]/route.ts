@@ -7,7 +7,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { UserAiProviderConfig, UserAiProviderSlug } from "@/lib/ai/types";
 
-export const maxDuration = 35;
+export const maxDuration = 45;
 
 function mapRowToGuide(row: Record<string, unknown>) {
   return {
@@ -219,6 +219,7 @@ export async function POST(
       isHidden: Boolean(achievement.is_hidden),
       isUnlocked:
         typeof uaRes.data?.unlocked === "boolean" ? uaRes.data.unlocked : null,
+      forceRefresh: force,
       userProvider,
     });
 

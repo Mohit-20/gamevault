@@ -5,6 +5,7 @@ import {
   buildReferenceSources,
   computeVerifiedConfidence,
 } from "@/lib/ai/research";
+import { runLiveWalkthroughResearch } from "@/lib/ai/web-research";
 import type {
   AiGuideProvider,
   AiGuideResult,
@@ -52,6 +53,8 @@ const PROVIDERS: Record<UserAiProviderSlug, AiGuideProvider> = {
 };
 
 const CACHE_TTL_DAYS = 14;
+export const NO_LIVE_PAGE_MESSAGE =
+  "No webpage content could be retrieved. Guide generated using available information only.";
 
 export function getAiProvider(slug: UserAiProviderSlug): AiGuideProvider {
   return PROVIDERS[slug];
@@ -124,6 +127,21 @@ export function buildGuidePrompt(input: GuideGenerationInput): string {
       : null,
   ].filter(Boolean) as string[];
 
+  const hasRetrievedContent = input.sourceNotes.length > 0;
+  const researchBlock = hasRetrievedContent
+    ? [
+        "=== RETRIEVED WEBPAGE CONTENT (USE AS PRIMARY EVIDENCE) ===",
+        ...input.sourceNotes,
+        "",
+      ]
+    : [
+        "=== RETRIEVED WEBPAGE CONTENT ===",
+        "No webpage content could be retrieved for this achievement.",
+        "Be strictly conservative: do NOT invent mission names, NPCs, locations, or unlock requirements.",
+        'If you cannot provide reliable unlock steps, set status to "incomplete" and confidence to "low".',
+        "",
+      ];
+
   return [
     `You are an experienced trophy/achievement guide author writing a verified, actionable walkthrough for ONE specific ${kindLabel}.`,
     "",
@@ -131,24 +149,14 @@ export function buildGuidePrompt(input: GuideGenerationInput): string {
     ...gameContextLines,
     ...achContextLines,
     "",
-    "=== RESEARCH PRIORITY ===",
-    "If you have web search available, search specifically for the exact game title and exact achievement title above, prioritizing:",
-    "1. Official game documentation and developer sources",
-    "2. PSNProfiles",
-    "3. TrueAchievements",
-    "4. TrueTrophies",
-    "5. Established walkthrough sites (PowerPyx, IGN, Polygon, Eurogamer, Game8, Fextralife, etc.)",
-    "6. Other credible community guides",
-    "",
+    ...researchBlock,
     "=== WALKTHROUGH QUALITY RULES ===",
     `- CRITICAL: Do NOT simply repeat or paraphrase the official description ("${input.achievementDescription ?? input.achievementTitle}"). Explain HOW to unlock it, not just WHAT it requires.`,
-    "- Every detail must match THIS exact achievement title and game. Never confuse it with a neighboring or differently named mission/trophy.",
-    "- Include where verified: exact mission/activity/location, prerequisites before attempting, concrete numbered step-by-step instructions, specific objectives/actions/NPCs/items/collectibles, recommended strategy/pro tips, difficulty or timing considerations, and common mistakes that prevent unlocking.",
+    "- Prioritize facts present in the RETRIEVED WEBPAGE CONTENT above. Every detail must match THIS exact achievement title and game. Never confuse it with a neighboring or differently named mission/trophy.",
+    "- Include where supported: exact mission/activity/location, prerequisites before attempting, concrete numbered step-by-step instructions, specific objectives/actions/NPCs/items/collectibles, recommended strategy/pro tips, difficulty or timing considerations, and common mistakes that prevent unlocking.",
     "- State whether it is missable, whether it can be completed after finishing the main story (postGameAvailable), and whether multiple playthroughs are required — use null whenever unsure instead of guessing.",
-    "- Do NOT invent mission names, NPC names, locations, collectibles, or unlock conditions.",
-    '- If reliable instructions cannot be verified for this exact achievement, set status to "incomplete" or "unavailable", confidence to "low", and explain honestly what is unknown.',
     "- Never copy copyrighted walkthrough text verbatim; synthesize concise, original, practical instructions.",
-    "- Separate verifiedFacts (directly confirmed from official metadata or reliable guides) from aiInferences (helpful strategy, loadouts, or general advice).",
+    "- Separate verifiedFacts (directly confirmed from official metadata or retrieved webpage content) from aiInferences (helpful strategy, loadouts, or general advice).",
     "- Set containsSpoilers=true if the walkthrough mentions late-game story events, character fates, endings, or hidden twists.",
     "- Keep sections clean and omit irrelevant filler (use [] or null when not applicable).",
     "",
@@ -236,6 +244,46 @@ function mergeStructuredNotes(parsed: z.infer<typeof aiOutputSchema>) {
   return { verifiedFacts, aiInferences };
 }
 
+function mergeSources(
+  liveStatuses: GuideSource[],
+  groundedSources: GuideSource[],
+  fallbackSearchSources: GuideSource[]
+): GuideSource[] {
+  const seen = new Set<string>();
+  const combined: GuideSource[] = [];
+
+  for (const s of liveStatuses) {
+    if (seen.has(s.url)) continue;
+    seen.add(s.url);
+    combined.push(s);
+  }
+  for (const s of groundedSources) {
+    if (seen.has(s.url)) continue;
+    seen.add(s.url);
+    combined.push({
+      ...s,
+      retrievalStatus: s.retrievalStatus ?? "verified",
+      sourceKind: "grounded",
+    });
+  }
+  // Include search reference links only when we have room or no extracted pages.
+  const hasExtracted = combined.some(
+    (s) => s.retrievalStatus === "extracted" || s.retrievalStatus === "verified"
+  );
+  if (!hasExtracted) {
+    for (const s of fallbackSearchSources) {
+      if (seen.has(s.url)) continue;
+      seen.add(s.url);
+      combined.push({
+        ...s,
+        retrievalStatus: "discovered",
+        sourceKind: "search",
+      });
+    }
+  }
+  return combined.slice(0, 8);
+}
+
 export async function generateAchievementGuide(params: {
   achievementId?: string;
   gameId?: string;
@@ -250,6 +298,7 @@ export async function generateAchievementGuide(params: {
   gamerscore: number | null;
   isHidden: boolean;
   isUnlocked?: boolean | null;
+  forceRefresh?: boolean;
   userProvider: UserAiProviderConfig | null;
 }): Promise<AiGuideResult> {
   const now = new Date();
@@ -279,7 +328,10 @@ export async function generateAchievementGuide(params: {
         ? [`Official description: ${params.achievementDescription}`]
         : [],
       aiInferences: [],
-      sources: fallbackSearchSources,
+      sources: fallbackSearchSources.map((s) => ({
+        ...s,
+        retrievalStatus: "discovered",
+      })),
       retrievedAt: now.toISOString(),
       expiresAt: buildExpiresAt(now),
       errorMessage: "No AI provider configured for this account.",
@@ -289,6 +341,22 @@ export async function generateAchievementGuide(params: {
   const provider = PROVIDERS[params.userProvider.provider];
 
   try {
+    // Step 1: Discover and actually FETCH + EXTRACT readable webpage content server-side
+    // BEFORE asking the AI model to write the walkthrough.
+    const research = await runLiveWalkthroughResearch({
+      gameId: params.gameId ?? "unknown-game",
+      achievementId: params.achievementId ?? "unknown-achievement",
+      gameTitle: params.gameTitle,
+      achievementTitle: params.achievementTitle,
+      platformSlug: params.platformSlug,
+      force: params.forceRefresh,
+    });
+
+    const sourceNotes = research.extractedDocuments.map(
+      (doc, idx) =>
+        `[Source ${idx + 1}: ${doc.domain} — ${doc.title}]\nURL: ${doc.url}\n${doc.excerpt}`
+    );
+
     const prompt = buildGuidePrompt({
       achievementId: params.achievementId,
       gameId: params.gameId,
@@ -303,9 +371,15 @@ export async function generateAchievementGuide(params: {
       gamerscore: params.gamerscore,
       isHidden: params.isHidden,
       isUnlocked: params.isUnlocked,
-      sources: fallbackSearchSources,
-      sourceNotes: [],
+      sources: research.sourceStatuses,
+      sourceNotes,
     });
+
+    // Step 2: Generate the walkthrough using the user's configured provider.
+    // Disable Gemini's extra search grounding when we already extracted real pages
+    // (saves latency & token cost), and keep it on as backup when 0 pages were extracted.
+    const useGeminiGrounding =
+      provider.name === "gemini" && research.extractedCount === 0;
 
     const { text, modelName, groundedSources = [] } = await provider.generate(
       prompt,
@@ -313,11 +387,26 @@ export async function generateAchievementGuide(params: {
         apiKey: params.userProvider.apiKey,
         modelName: params.userProvider.modelName,
       },
-      { useSearchGrounding: provider.name === "gemini" }
+      { useSearchGrounding: useGeminiGrounding }
     );
 
     const rawJson = parseModelJson(text);
     const parsed = aiOutputSchema.parse(rawJson);
+
+    // Promote extracted sources to "verified" once actually fed into the successful generation.
+    const finalizedLiveStatuses: GuideSource[] = research.sourceStatuses.map((s) =>
+      s.retrievalStatus === "extracted" ? { ...s, retrievalStatus: "verified" } : s
+    );
+
+    const finalSources = mergeSources(
+      finalizedLiveStatuses,
+      groundedSources,
+      fallbackSearchSources
+    );
+
+    const hasReadableEvidence = finalSources.some(
+      (s) => s.retrievalStatus === "extracted" || s.retrievalStatus === "verified"
+    );
 
     // Guard against low-value responses that only parrot the official description.
     const officialNorm = params.achievementDescription
@@ -330,11 +419,9 @@ export async function generateAchievementGuide(params: {
       summaryNorm === officialNorm;
 
     const effectiveStatus = isParroted ? "incomplete" : parsed.status;
-    const finalSources: GuideSource[] =
-      groundedSources.length > 0 ? groundedSources : fallbackSearchSources;
     const confidence = computeVerifiedConfidence(
       parsed.confidence,
-      groundedSources,
+      finalSources,
       effectiveStatus
     );
 
@@ -369,6 +456,7 @@ export async function generateAchievementGuide(params: {
       postGameAvailable: parsed.postGameAvailable,
       multiplePlaythroughsRequired: parsed.multiplePlaythroughsRequired,
       estimatedDifficulty: parsed.estimatedDifficulty,
+      researchNote: hasReadableEvidence ? null : NO_LIVE_PAGE_MESSAGE,
     };
   } catch (error) {
     const msg = error instanceof Error ? error.message : "AI guide generation failed.";
@@ -390,10 +478,14 @@ export async function generateAchievementGuide(params: {
         ? [`Official description: ${params.achievementDescription}`]
         : [],
       aiInferences: [],
-      sources: fallbackSearchSources,
+      sources: fallbackSearchSources.map((s) => ({
+        ...s,
+        retrievalStatus: "discovered",
+      })),
       retrievedAt: now.toISOString(),
       expiresAt: buildExpiresAt(now),
       errorMessage: msg,
+      researchNote: NO_LIVE_PAGE_MESSAGE,
     };
   }
 }
